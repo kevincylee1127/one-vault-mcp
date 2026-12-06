@@ -1,0 +1,13 @@
+# Copy to .dev.vars for `wrangler dev`. TEST VALUES ONLY. .dev.vars is git-ignored.
+# Use a separate OAuth App for local development (callbacks http://localhost:8788/callback
+# and http://localhost:8788/admin/callback). Never put production secrets here.
+GITHUB_TOKEN=github_pat_test_value_for_a_test_vault_only
+VAULT_REPO=your-user/your-test-vault
+GITHUB_CLIENT_ID=Ov23li_local_test_app
+GITHUB_CLIENT_SECRET=local_test_secret
+ALLOWED_GITHUB_USER_IDS=
+ALLOWED_CLIENT_DOMAINS=
+VAULT_ALLOWED_PREFIXES=skills/,notes/,inbox/
+ENABLE_WRITES=false
+WRITE_CLIENTS=
+ENABLE_DCR=false

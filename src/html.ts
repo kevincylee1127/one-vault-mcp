@@ -1,0 +1,61 @@
+/** HTML helpers for the consent page, error pages and /admin. */
+
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+const STYLE = `
+body{font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
+h1{font-size:1.4rem}.warn{background:#fff4e5;border:1px solid #f0b866;padding:.75rem 1rem;border-radius:6px}
+.danger{background:#fdecea;border:1px solid #e57373;padding:.75rem 1rem;border-radius:6px}
+code{background:#f3f3f3;padding:0 .25rem;border-radius:3px}table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid #ddd;padding:.4rem;text-align:left;vertical-align:top;font-size:.95rem}
+button{font:inherit;padding:.4rem 1rem;margin-right:.5rem}.muted{color:#666;font-size:.9rem}
+`;
+
+/**
+ * Security headers for every HTML page this Worker serves: no caching, no
+ * framing, no inline script, forms only to the listed targets.
+ */
+export function securityHeaders(formActions: string[] = ["'self'"]): Headers {
+  const h = new Headers();
+  h.set("Content-Type", "text/html; charset=utf-8");
+  h.set("Cache-Control", "no-store");
+  h.set("Pragma", "no-cache");
+  h.set(
+    "Content-Security-Policy",
+    `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action ${formActions.join(" ")}; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  h.set("X-Frame-Options", "DENY");
+  h.set("X-Content-Type-Options", "nosniff");
+  h.set("Referrer-Policy", "no-referrer");
+  h.set("Cross-Origin-Opener-Policy", "same-origin");
+  h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  return h;
+}
+
+/** Merge our headers into headers the OAuth library returned (keeps its Set-Cookie and CSP). */
+export function mergeHeaders(base: Headers, extra: Headers): Headers {
+  const out = new Headers(base);
+  for (const [k, v] of extra) {
+    if (k.toLowerCase() === "content-security-policy" && out.has(k)) {
+      // Two CSP headers are both enforced by browsers (the stricter wins).
+      out.append(k, v);
+    } else {
+      out.set(k, v);
+    }
+  }
+  return out;
+}
+
+export function page(title: string, body: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+}
+
+export function htmlResponse(title: string, body: string, status = 200, headers?: Headers): Response {
+  return new Response(page(title, body), { status, headers: headers ?? securityHeaders() });
+}
+
+export function errorPage(title: string, message: string, status = 400): Response {
+  return htmlResponse(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`, status);
+}

@@ -1,0 +1,114 @@
+# <project-name>
+
+> **Status (2026-12-06): v0.1.0 implemented, not yet deployed or released.** The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
+
+One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
+
+```
+Obsidian vault (local markdown files)
+   |  git push / pull (e.g. the Obsidian Git plugin)
+   v
+Private GitHub repo         your notes stay yours, with full version history
+   |  GitHub API, fine-grained token limited to this one repo
+   v
+Cloudflare Worker           this project: sign-in, consent, folder rules, MCP tools
+   |  Streamable HTTP at /mcp
+   v
+Claude Code, claude.ai, ChatGPT, Cursor, ...
+```
+
+## Why
+
+- **Same memory everywhere.** Write a skill once; every connected AI can use it.
+- **No lock-in.** Your vault is plain markdown in your own GitHub repo.
+- **Free to run.** Fits the Cloudflare Workers Free plan and GitHub Free for personal use. Some AI apps only allow custom MCP servers on certain plans; see [Clients](docs/setup.md#5-connect-your-ai-clients).
+- **Safe by default.** Writing is off until you turn it on, and even then only the apps you pick can write, only to `inbox/` and `notes/`, and every change is a git commit you can undo.
+
+## Features
+
+| Tool | What it does | Who can use it |
+|---|---|---|
+| `list_skills` | List your skills (name and one-line description) | Every signed-in app |
+| `get_skill(name)` | Get one skill's full text | Every signed-in app |
+| `search_notes(query)` | Search notes by content and file name | Every signed-in app |
+| `list_notes(dir?)` | List notes, optionally in one folder | Every signed-in app |
+| `read_note(path)` | Read one note (also returns its `sha`) | Every signed-in app |
+| `inbox_append(content, title?)` | Add a **new** note to `inbox/`. Never overwrites | Apps you allowed to write |
+| `begin_edit(path)` / `commit_edit(path, content, sha)` | Edit an **existing** note in `notes/`. Refused if the note changed since it was read | Apps you allowed to write |
+
+- **Folder rules.** Only files under the allowed folders (default `skills/`, `notes/`, `inbox/`) are returned. `private/`, `.git/`, `.github/`, `.obsidian/`, `.claude/` and `.trash/` are never read or written. AI can never write to `skills/`. There is no delete or rename.
+- **Per-app write access.** Writes are off by default (`ENABLE_WRITES=false`). When you turn them on, you list which apps may write, and you tick "allow writes" on the consent page each time such an app connects. Apps without write access don't even see the write tools.
+- **Who wrote what.** Every change the server makes is a commit authored by the app's name, with trailers such as `Written-by: Claude Code` and `Client-Id: <app id>`. You can list or undo everything one app wrote with ordinary git commands: [See who wrote what](docs/vault-guide.md#see-who-wrote-what-and-undo-it).
+- **Secret checks.** Writes that look like a password or API key are refused, and your vault's own secret scanner checks every push.
+- **Admin page.** `https://<worker>.<subdomain>.workers.dev/admin` (GitHub sign-in, only the accounts in `ALLOWED_GITHUB_USER_IDS`): see which apps are connected, when, and whether they can write; revoke one connection; see recent writes read from commit trailers.
+
+## Quick start
+
+You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js LTS, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`.
+
+1. **Prepare your vault.** No vault yet? Create one from [`<project-name>-vault-template`](https://github.com/<owner>/<project-name>-vault-template) ("Use this template", then choose **Private**). Already have one? Add `skills/`, `notes/` and the two workflows. Guide: [docs/vault-guide.md](docs/vault-guide.md).
+2. **Protect your secrets.** GitHub doesn't scan private repos for leaked keys on the Free plan, so turn on the scanner that comes with the template: `pre-commit install`, then a first full scan with `gitleaks git -v --redact`. Do this before connecting any AI. See [Protect your secrets](docs/vault-guide.md#protect-your-secrets).
+3. **Create a GitHub token.** Fine-grained personal access token, only your vault repo, with an expiry date. *Contents: Read-only* if you only want reading; *Contents: Read and write* if you will turn on writes. Nothing else. See [step 2](docs/setup.md#2-create-the-github-token).
+4. **Deploy the server.**
+   ```bash
+   git clone https://github.com/<owner>/<project-name>.git
+   cd <project-name>
+   npm install
+   npx wrangler login
+   npx wrangler kv namespace create OAUTH_KV    # paste the ID into wrangler.jsonc
+   npx wrangler secret put GITHUB_TOKEN
+   npx wrangler secret put VAULT_REPO            # <your-name>/<your-vault-repo>
+   # plus the OAuth App secrets, your GitHub user ID and the app domains you allow:
+   # see docs/setup.md#3-deploy-the-server
+   npx wrangler deploy
+   ```
+5. **Test it.** Run `npx @modelcontextprotocol/inspector`, connect to `https://<worker>.<subdomain>.workers.dev/mcp`, approve the consent page, sign in with GitHub, and call `list_skills`.
+6. **Connect your AI and tell it to use the vault.** For example, Claude Code:
+   ```bash
+   claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp
+   ```
+   Then add to your custom instructions or `CLAUDE.md`:
+
+   > Before answering, call `list_skills`. If a skill matches the task, call `get_skill` and follow it.
+
+Want an app to write? Read [Turn on writes](docs/setup.md#7-turn-on-writes-optional) first.
+
+Full guide, with every variable, each client, maintenance, troubleshooting and uninstall: **[docs/setup.md](docs/setup.md)**.
+
+Prefer to let an AI coding agent do the typing? See [Set up with an AI coding agent](docs/setup.md#set-up-with-an-ai-coding-agent-optional). You still create the GitHub token and OAuth App yourself, and you never paste secrets into an AI chat.
+
+## Security and privacy
+
+- Your vault repo stays **private**. The server only returns files under the allowed folders.
+- **Anything an AI reads is sent to that AI's company.** Keep passwords, keys, ID numbers and financial notes out of your vault, ideally in a password manager or a separate repo the token cannot read.
+- **Scan for secrets before you commit.** The vault template ships a two-layer gitleaks setup (a local pre-commit hook and a GitHub workflow). See [Protect your secrets](docs/vault-guide.md#protect-your-secrets).
+- Every request must be signed in through OAuth. Each app gets a consent page showing who it is and where access will be sent; only app domains you allow, and only the GitHub account IDs on your allowlist, get in. Approve a consent page only right after you started connecting that app yourself.
+- With writes on, the GitHub token can change your vault. Read what that means in [docs/threat-model.md](docs/threat-model.md). Report vulnerabilities via [SECURITY.md](SECURITY.md).
+
+## Limits
+
+- The server only sees what has been pushed to GitHub, not unsynced local edits. Notes an AI writes appear in Obsidian after your next pull.
+- If you and an AI change the same note before you sync, you may get a merge conflict to resolve by hand.
+- "Who wrote it" identifies the app (for example Claude Code), not the model or the conversation.
+- Each AI's built-in memory stays separate; this adds a shared layer on top.
+- An AI only reads your vault when it calls a tool, so the instruction in Quick start step 6 matters.
+
+## Documentation
+
+| Document | For |
+|---|---|
+| [docs/vault-guide.md](docs/vault-guide.md) | Building a vault: folders, skills, notes, protecting secrets, syncing, seeing and undoing AI changes |
+| [docs/setup.md](docs/setup.md) | Deploying, connecting clients, turning on writes, maintenance, troubleshooting, uninstall |
+| [docs/configuration.md](docs/configuration.md) | Every setting and secret |
+| [docs/threat-model.md](docs/threat-model.md) | Risks and protections |
+| [SECURITY.md](SECURITY.md) | Reporting a vulnerability |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Developing this project |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+
+## Credits
+
+Path rules and storage design inspired by [wakita181009/vault-mcp](https://github.com/wakita181009/vault-mcp) (MIT; this project contains no code copied from it); design ideas from [santiagopoli/obsidian-vault-mcp](https://github.com/santiagopoli/obsidian-vault-mcp). Sign-in by [cloudflare/workers-oauth-provider](https://github.com/cloudflare/workers-oauth-provider). Secret scanning by [gitleaks](https://github.com/gitleaks/gitleaks) (MIT).
+
+## License
+
+Not decided yet (MIT or Apache-2.0). There is no `LICENSE` file yet; until one is added, no license is granted. Do not publish or redistribute until it is.
