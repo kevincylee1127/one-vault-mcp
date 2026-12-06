@@ -1,0 +1,7 @@
+# gitleaks configuration for this repository.
+# Start from gitleaks' built-in rules. Add an [allowlist] only for confirmed
+# false positives; never switch rules off in advance.
+title = "one-vault-mcp gitleaks config"
+
+[extend]
+useDefault = true

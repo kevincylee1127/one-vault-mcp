@@ -1,0 +1,23 @@
+{
+  // Placeholders only. Personal values are Worker secrets (`npx wrangler secret put <NAME>`),
+  // never committed. See docs/configuration.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "one-vault-mcp",
+  "main": "src/index.ts",
+  // >= 2024-11-11 is required by workers-oauth-provider for CIMD fetch caching.
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    // Required by workers-oauth-provider for safe Client ID Metadata Document fetches (SSRF protection).
+    "global_fetch_strictly_public",
+    // `agents/mcp/server` uses node:async_hooks (AsyncLocalStorage).
+    "nodejs_compat"
+  ],
+  "kv_namespaces": [
+    {
+      // Holds OAuth grants/tokens only. Never note content. No content cache.
+      "binding": "OAUTH_KV",
+      "id": "<your-OAUTH_KV-namespace-id>"
+    }
+  ],
+  "observability": { "enabled": true }
+}

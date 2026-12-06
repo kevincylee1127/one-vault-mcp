@@ -1,0 +1,78 @@
+# Configuration
+
+> **v0.1.0 (2026-12-06).** Checked against `@cloudflare/workers-oauth-provider` 1.4.0. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS` and `ENABLE_DCR` are this project's own settings, enforced by this server before the library runs.
+
+All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), never committed files. For local development, put **test** values in `.dev.vars` (copy `.dev.vars.example`). `.dev.vars` is in `.gitignore`; never commit it.
+
+## Required
+
+| Name | Example | What it does |
+|---|---|---|
+| `GITHUB_TOKEN` | `github_pat_...` | Fine-grained token the server uses for your vault. Only your vault repo, with an expiry date. *Contents: Read-only*, or *Read and write* if `ENABLE_WRITES=true`. No other permissions (in particular, no *Workflows* and no *Administration*). |
+| `VAULT_REPO` | `octocat/my-vault` | Your private vault repo, as `owner/name`. |
+| `GITHUB_CLIENT_ID` | `Ov23li...` | OAuth App client ID, used only to confirm who you are. The app requests no scopes, and the server discards GitHub's sign-in token. |
+| `GITHUB_CLIENT_SECRET` | (secret) | OAuth App client secret. |
+| `ALLOWED_GITHUB_USER_IDS` | `583231` | Comma-separated numeric GitHub user IDs allowed to sign in. Find yours at `https://api.github.com/users/<your-username>` (the `id` field). IDs never change; usernames can be renamed and re-registered by someone else, so they are not used. Empty means no one gets in. |
+| `ALLOWED_CLIENT_DOMAINS` | `<app-domain-1>,<app-domain-2>` | Comma-separated host names of the AI apps allowed to connect. An app identifies itself with a Client ID Metadata Document: an `https://` URL it hosts. The host of that URL must **exactly** match one entry (no wildcards, no subdomain matching). Requests from other apps are refused before anything is read from or written to storage (checked by this server before the OAuth library runs). Checked on every request, so removing a domain cuts that app off immediately. The domains real apps use are listed in [setup step 5](setup.md#5-connect-your-ai-clients) once verified. |
+
+## Optional
+
+| Name | Default | Example | What it does |
+|---|---|---|---|
+| `VAULT_ALLOWED_PREFIXES` | `skills/,notes/,inbox/` | `skills/,notes/` | Comma-separated folders the server may **read**. Everything else is hidden. Remove `inbox/` if you don't want AI to read notes other AIs added. |
+| `ENABLE_WRITES` | `false` | `true` | Master switch for the write tools. When `false`, no app can write, whatever else is set. |
+| `WRITE_CLIENTS` | empty | `https://<client-domain>/<metadata-path>` | Comma-separated client IDs (exact match) that may be **offered** write access. They also need `ENABLE_WRITES=true`, and you must tick "allow writes" on the consent page. Checked on every request, so removing an app makes it read-only immediately. |
+| `ENABLE_DCR` | `false` | `true` | Turns on dynamic client registration (in the library: setting `clientRegistrationEndpoint`; with it off, `/oauth/register` does not exist). Leave it off unless an app you need doesn't support Client ID Metadata Documents. With it on, anyone can register an app, app names are self-chosen (shown as unverified in commit trailers), and sign-in spam can use up the daily KV write limit. |
+
+## Always blocked
+
+The server always reads and writes your repo's **default branch** (GitHub code search only indexes that branch, so search and reads stay consistent).
+
+These are refused whatever the settings say, for reading **and** writing: `.git/`, `.github/`, `.obsidian/`, `.claude/`, `.trash/`, `private/`, any file or folder whose name starts with `.`, symlinks, submodules, absolute paths, backslashes, percent-encoded characters, control characters, and any path containing `..`. Only `.md` files are served.
+
+## What can be written
+
+Fixed, not configurable:
+
+| Folder | Tool | Rule |
+|---|---|---|
+| `inbox/` | `inbox_append` | Create new files only. The server chooses the file name (`inbox/<UTC time>-<app>-<random>.md`). Never overwrites. |
+| `notes/` | `begin_edit`, `commit_edit` | Change existing files only, and only with the current `sha`. No new files, no delete, no rename. |
+| Anything else, including `skills/` | none | Never writable by AI. |
+
+Every write: at most 256 KB (reads: at most 1 MB per note), refused if it looks like a credential, and committed with a server-written message and trailers (`Written-by`, `Client-Id`, `Grant-User`, `Tool`). The app cannot set the commit message.
+
+## GitHub OAuth App callback URLs
+
+Register **both** of these as callback URLs on the OAuth App, with wildcard matching off:
+
+| URL | Used by |
+|---|---|
+| `https://<worker>.<subdomain>.workers.dev/callback` | Signing in when an AI app connects |
+| `https://<worker>.<subdomain>.workers.dev/admin/callback` | Signing in to `/admin` |
+
+## Admin page
+
+`/admin` uses the same OAuth App and `ALLOWED_GITHUB_USER_IDS`; it needs no extra setting. Its sign-in is a signed cookie (1 hour) keyed from `GITHUB_CLIENT_SECRET`, so rotating that secret signs you out. It stores nothing in KV. Revoking a connection deletes that grant and its tokens from `OAUTH_KV`.
+
+## `wrangler.jsonc`
+
+Committed with placeholders only:
+
+| Field | Value |
+|---|---|
+| `kv_namespaces[].id` for `OAUTH_KV` | The ID printed by `npx wrangler kv namespace create OAUTH_KV`. Not a secret, but it's yours, so don't open a pull request with it. `OAUTH_KV` holds sign-in grants only, never note content. |
+| `compatibility_flags` | Must include `global_fetch_strictly_public` (required by the library to fetch app metadata documents safely) and `nodejs_compat` (the MCP handler uses `AsyncLocalStorage`). |
+| `compatibility_date` | `2024-11-11` or later (required by the library for metadata caching). |
+
+## Limits to know
+
+| Limit | Value | Effect |
+|---|---|---|
+| Workers requests (Free) | 100,000 per day, reset 00:00 UTC | Server pauses until reset; no charge |
+| Workers CPU time (Free) | 10 ms per request | Tools are designed to stay under it; large notes or very large vaults may not (measured at implementation) |
+| Workers outbound requests | 50 per request | Each tool makes 1 to 3 GitHub calls |
+| KV writes (Free) | 1,000 per day | Used only by sign-in and token refresh. Keeping DCR off and the app domain allowlist short protects it; repeated sign-in attempts can still use it up (availability only, no data exposed) |
+| GitHub API | 5,000 requests per hour; at most 80 writes per minute and 500 per hour (GitHub's secondary limits, which may change) | Far above personal use; a runaway AI loop is stopped by GitHub's write limit |
+| GitHub code search | 10 searches per minute, default branch, files under 384 KB | `search_notes` returns a clear error when the limit is hit; newly written notes may take a while to become searchable |
+| GitHub Actions (private repos) | Monthly included usage on GitHub Free | `secret-scan` runs on every push, including the server's writes. Very frequent auto-commits use more of it |
