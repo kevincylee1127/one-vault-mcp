@@ -16,7 +16,12 @@ export type ToolErrorCode =
   | "tree_truncated"
   | "invalid_input"
   | "not_configured"
-  | "upstream_error";
+  | "upstream_error"
+  | "not_allowed"
+  | "no_pending_request"
+  | "code_mismatch"
+  | "last_admin"
+  | "audit_failed";
 
 export class ToolError extends Error {
   constructor(

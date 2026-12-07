@@ -4,6 +4,15 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 ## Unreleased
 
+### 0.2.0 (permissions and admin role, implemented 2026-12-06, not yet deployed or tagged)
+
+- **Breaking:** the consent page no longer has an "Allow writes" checkbox, and tokens carry only `vault:read`. Every connection starts read-only and is approved for writes one connection at a time (on `/admin`, or by an admin AI with a one-time code). Grants made by 0.1.0 have no connection ID and must reconnect.
+- `WRITE_CLIENTS` is now an optional ceiling (empty = decide per connection) instead of a required list. `ENABLE_WRITES` stays the kill switch.
+- New, off by default: `ENABLE_MCP_ADMIN`, `BOOTSTRAP_ADMIN_CLIENTS`, and admin tools `list_grants`, `approve_write`, `revoke_grant`, `grant_admin`, `revoke_admin`, visible only to admin connections.
+- Guards: one-time pairing codes (hashed, 24 h, single use, 5 tries); no self-approval or self-promotion (same connection or same app); `grant_admin` needs confirmation on `/admin`; the last admin can't be removed through MCP.
+- Audit log of every permission change in the vault (`.mcp-audit/<YYYY-MM>.md`, one commit each, never served to AI); MCP changes are refused if it can't be written.
+- `/admin`: allow/remove writes, confirm/decline admin promotions, make/remove/restore admin, emergency switch to turn MCP admin off for everyone, audit log view.
+
 ### 0.1.0 (first release, implemented 2026-12-06, not yet deployed or tagged)
 
 The first release contains the complete feature set. There are no later "phases".

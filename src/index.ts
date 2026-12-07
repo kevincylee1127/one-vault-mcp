@@ -1,13 +1,15 @@
-import { insufficientScope, OAuthProvider, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
+import { insufficientScope, OAuthProvider, type OAuthHelpers, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp/server";
 import { handleAdmin } from "./admin/admin";
 import { CALLBACK_PATH, clientRefusedPage, handleAuthorize, handleCallback } from "./auth/authorize";
-import { canWrite, checkClient, hasReadScope, isGrantProps } from "./auth/policy";
+import { checkClient, hasReadScope, isGrantProps } from "./auth/policy";
 import { loadConfig, SCOPE_READ, SCOPE_WRITE, type Env } from "./config";
 import { GitHubStorage } from "./github/storage";
 import { escapeHtml, htmlResponse } from "./html";
 import { consoleLogger } from "./log";
 import { buildMcpServer } from "./mcp";
+import type { AdminToolContext } from "./perm/tools";
+import { adminSource, getConnection, getSettings, isEffectiveAdmin, isEffectiveWriter, type ConnectionRecord } from "./perm/store";
 import type { ToolContext } from "./vault/tools";
 
 export type { Env } from "./config";
@@ -39,15 +41,38 @@ export const apiHandler = {
       return jsonError(503, "not_configured", "The server is missing GITHUB_TOKEN or VAULT_REPO.");
     }
 
-    const auth = { clientId: ctx.auth.clientId, scope: [...ctx.auth.scope] };
+    const auth = { clientId: ctx.auth.clientId };
+    // Permission state is read from KV on every request (design 附錄 C.5), so an
+    // approval or revocation applies on the next call. One KV read when writes
+    // or MCP admin are on; one more only for a connection that could be admin.
+    const rec: ConnectionRecord | null =
+      cfg.enableWrites || cfg.enableMcpAdmin ? await getConnection(env.OAUTH_KV, props.connectionId) : null;
+    const record = rec && rec.userId === props.userId && rec.clientId === props.clientId ? rec : null;
+    let admin: AdminToolContext | null = null;
+    if (cfg.enableMcpAdmin && adminSource(cfg, props.clientId, record) !== null) {
+      const settings = await getSettings(env.OAUTH_KV);
+      if (isEffectiveAdmin(cfg, settings, props.clientId, record)) {
+        admin = {
+          deps: {
+            oauth: env.OAUTH_PROVIDER as OAuthHelpers,
+            kv: env.OAUTH_KV,
+            cfg,
+            settings,
+            storage: new GitHubStorage(cfg.githubToken, cfg.vaultRepo),
+            log: consoleLogger,
+          },
+          actor: { userId: props.userId, connectionId: props.connectionId, clientId: props.clientId },
+        };
+      }
+    }
     const toolCtx: ToolContext = {
       cfg,
       storage: new GitHubStorage(cfg.githubToken, cfg.vaultRepo),
       writer: { clientId: props.clientId, clientName: props.clientName, nameVerified: props.nameVerified, userId: props.userId },
-      canWrite: () => canWrite(cfg, auth, props),
+      canWrite: () => isEffectiveWriter(cfg, auth, props, record),
       log: consoleLogger,
     };
-    const handler = createMcpHandler(() => buildMcpServer(toolCtx), { route: MCP_PATH });
+    const handler = createMcpHandler(() => buildMcpServer(toolCtx, admin), { route: MCP_PATH });
     return handler(request, env, ctx);
   },
 };
@@ -85,6 +110,8 @@ export function buildProvider(request: Request, env: Env): OAuthProvider<Env> {
     tokenEndpoint: TOKEN_PATH,
     // DCR stays off unless ENABLE_DCR=true (design v17). Off = no /oauth/register route.
     ...(cfg.enableDcr ? { clientRegistrationEndpoint: REGISTER_PATH } : {}),
+    // vault:write stays advertised so clients that ask for it still connect, but it is never
+    // granted since v0.2.0: write is a per-connection permission in KV (design 附錄 C.4).
     scopesSupported: [SCOPE_READ, SCOPE_WRITE],
     requiredScopes: [SCOPE_READ],
     resourceMetadata: { resource: `${origin}${MCP_PATH}`, authorization_servers: [origin], resource_name: "Vault MCP server" },

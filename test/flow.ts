@@ -4,10 +4,26 @@ import type { Env } from "../src/config";
 import worker from "../src/index";
 import { s256 } from "../src/auth/github-login";
 import { utf8ToBase64 } from "../src/github/storage";
+import { getConnection, putConnection, type ConnectionRecord } from "../src/perm/store";
 import { TEST_CLIENT } from "./helpers";
 
 export const BASE = "https://vault.example.workers.dev";
 export const APP_REDIRECT = "https://app.example/callback";
+/** A second app: plays Claude Code (the bootstrap admin) in admin tests. */
+export const ADMIN_CLIENT = "https://admin.example/oauth/client.json";
+export const OTHER_CLIENT = "https://other.example/oauth/client.json";
+export const REDIRECTS: Record<string, string> = {
+  [TEST_CLIENT]: APP_REDIRECT,
+  [ADMIN_CLIENT]: "https://admin.example/callback",
+  [OTHER_CLIENT]: "https://other.example/callback",
+};
+/** Env for admin tests: MCP admin on, ADMIN_CLIENT is the bootstrap admin, no WRITE_CLIENTS ceiling. */
+export const ADMIN_ENV = {
+  ENABLE_MCP_ADMIN: "true",
+  BOOTSTRAP_ADMIN_CLIENTS: ADMIN_CLIENT,
+  ALLOWED_CLIENT_DOMAINS: "app.example,admin.example,other.example",
+  WRITE_CLIENTS: "",
+};
 
 export interface KvCounter {
   put: number;
@@ -64,6 +80,10 @@ export class Jar {
 export interface FakeGitHub {
   userId: number;
   clientName: string;
+  /** Make PUTs to the audit folder fail (GitHub down / read-only token). */
+  failAudit?: boolean;
+  /** Current content of audit files, by path. */
+  audit: Map<string, string>;
   puts: Array<{ url: string; body: Record<string, unknown> }>;
   fetchCalls: string[];
   commits: unknown[];
@@ -76,11 +96,11 @@ export function stubNetwork(gh: FakeGitHub) {
     const url = new URL(req.url);
     gh.fetchCalls.push(`${req.method} ${url.origin}${url.pathname}`);
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
-    if (url.href === TEST_CLIENT) {
+    if (url.href in REDIRECTS) {
       return json({
-        client_id: TEST_CLIENT,
-        client_name: gh.clientName,
-        redirect_uris: [APP_REDIRECT],
+        client_id: url.href,
+        client_name: url.href === TEST_CLIENT ? gh.clientName : url.href === ADMIN_CLIENT ? "Admin CLI" : "Other App",
+        redirect_uris: [REDIRECTS[url.href]],
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -88,6 +108,20 @@ export function stubNetwork(gh: FakeGitHub) {
     }
     if (url.href === "https://github.com/login/oauth/access_token") return json({ access_token: "upstream-test-token", token_type: "bearer" });
     if (url.href === "https://api.github.com/user") return json({ id: gh.userId, login: "tester" });
+    const auditPrefix = "/repos/octo/test-vault/contents/.mcp-audit/";
+    if (url.pathname.startsWith(auditPrefix)) {
+      const path = decodeURIComponent(url.pathname.slice("/repos/octo/test-vault/contents/".length));
+      if (req.method === "GET") {
+        const content = gh.audit.get(path);
+        if (content === undefined) return new Response("not found", { status: 404 });
+        return json({ type: "file", path, sha: "a".repeat(40), size: content.length, encoding: "base64", content: utf8ToBase64(content) });
+      }
+      if (gh.failAudit) return json({ message: "boom" }, 500);
+      const body = JSON.parse(await req.text());
+      gh.puts.push({ url: url.pathname, body });
+      gh.audit.set(path, new TextDecoder().decode(Uint8Array.from(atob(String(body.content)), (c) => c.charCodeAt(0))));
+      return json({ content: { sha: "a".repeat(40) }, commit: { sha: "4".repeat(40) } }, body.sha ? 200 : 201);
+    }
     if (url.pathname.startsWith("/repos/octo/test-vault/contents/") && req.method === "PUT") {
       const body = JSON.parse(await req.text());
       gh.puts.push({ url: url.pathname, body });
@@ -104,14 +138,14 @@ export function stubNetwork(gh: FakeGitHub) {
 }
 
 export function fakeGitHub(o: Partial<FakeGitHub> = {}): FakeGitHub {
-  return { userId: 1001, clientName: "Example App", puts: [], fetchCalls: [], commits: [], ...o };
+  return { userId: 1001, clientName: "Example App", puts: [], fetchCalls: [], commits: [], audit: new Map(), ...o };
 }
 
 export function authorizeUrl(challenge: string, clientId = TEST_CLIENT): string {
   const u = new URL("/authorize", BASE);
   u.searchParams.set("response_type", "code");
   u.searchParams.set("client_id", clientId);
-  u.searchParams.set("redirect_uri", APP_REDIRECT);
+  u.searchParams.set("redirect_uri", REDIRECTS[clientId] ?? APP_REDIRECT);
   u.searchParams.set("state", "client-state-123");
   u.searchParams.set("code_challenge", challenge);
   u.searchParams.set("code_challenge_method", "S256");
@@ -126,24 +160,28 @@ export interface FlowResult {
   accessToken?: string;
   refreshToken?: string;
   callbackStatus: number;
+  /** The page shown after sign-in when a write request was created. */
+  connectedHtml?: string;
+  pairingCode?: string;
+  connectionId?: string;
   kvDuring: { consent: KvCounter; approve: KvCounter; callback: KvCounter; token: KvCounter };
 }
 
 /** Run the full browser + client flow. Returns the access token when it succeeds. */
-export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partial<Env> }): Promise<FlowResult> {
+export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partial<Env>; clientId?: string }): Promise<FlowResult> {
+  const clientId = opts.clientId ?? TEST_CLIENT;
   const jar = new Jar();
   const verifier = "v".repeat(20) + crypto.randomUUID() + crypto.randomUUID();
   const challenge = await s256(verifier);
 
   const c1 = newCounter();
-  const consent = await call(new Request(authorizeUrl(challenge)), makeEnv(c1, opts.envOverrides));
+  const consent = await call(new Request(authorizeUrl(challenge, clientId)), makeEnv(c1, opts.envOverrides));
   jar.take(consent);
   const consentHtml = await consent.text();
   if (consent.status !== 200) throw new Error(`consent ${consent.status}: ${consentHtml}`);
   const handle = /name="handle" value="([^"]+)"/.exec(consentHtml)![1]!;
 
   const form = new URLSearchParams({ handle: decodeHtml(handle), decision: "approve" });
-  if (opts.allowWrite) form.set("allow_write", "yes");
   const c2 = newCounter();
   const approve = await call(
     new Request(`${BASE}/authorize`, {
@@ -171,8 +209,20 @@ export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partia
     callbackStatus: cb.status,
     kvDuring: { consent: c1, approve: c2, callback: c3, token: newCounter() },
   };
-  if (cb.status !== 302) return result;
-  const back = new URL(cb.headers.get("Location")!);
+  let location: string;
+  if (cb.status === 200) {
+    // v28: "connected" page with the pairing code and a Continue link.
+    const html = await cb.text();
+    result.connectedHtml = html;
+    result.pairingCode = /<code>([2-9A-Z]{4}-[2-9A-Z]{4})<\/code>/.exec(html)?.[1];
+    result.connectionId = /Connection ID: <code>(c_[A-Za-z0-9_-]{16})<\/code>/.exec(html)?.[1];
+    location = decodeHtml(/<a href="([^"]+)"><strong>Continue/.exec(html)![1]!);
+  } else if (cb.status === 302) {
+    location = cb.headers.get("Location")!;
+  } else {
+    return result;
+  }
+  const back = new URL(location);
   const code = back.searchParams.get("code")!;
 
   const tokenRes = await call(
@@ -182,8 +232,8 @@ export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partia
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code,
-        redirect_uri: APP_REDIRECT,
-        client_id: TEST_CLIENT,
+        redirect_uri: REDIRECTS[clientId] ?? APP_REDIRECT,
+        client_id: clientId,
         code_verifier: verifier,
         resource: `${BASE}/mcp`,
       }),
@@ -194,7 +244,38 @@ export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partia
   if (!tokenJson.access_token) throw new Error(`token ${tokenRes.status}: ${JSON.stringify(tokenJson)}`);
   result.accessToken = tokenJson.access_token;
   result.refreshToken = tokenJson.refresh_token;
+  result.connectionId ??= await connectionIdOf(tokenJson.access_token);
+  if (opts.allowWrite) await setWrite(result.connectionId!, true, "1001", clientId);
   return result;
+}
+
+/** Connection ID of a token's grant (token format userId:grantId:secret, library 1.4.0). */
+export async function connectionIdOf(token: string): Promise<string> {
+  const [userId, grantId] = token.split(":");
+  const grant = await (baseEnv as unknown as Env).OAUTH_KV.get<{ metadata?: { connectionId?: string } }>(`grant:${userId}:${grantId}`, { type: "json" });
+  return grant!.metadata!.connectionId!;
+}
+
+/** Test shortcut standing in for an approval (/admin "Allow writes"). */
+export async function setWrite(connectionId: string, write: boolean, userId = "1001", clientId?: string): Promise<void> {
+  const kv = (baseEnv as unknown as Env).OAUTH_KV;
+  const now = Date.now();
+  const existing = await getConnection(kv, connectionId);
+  const rec: ConnectionRecord = existing ?? {
+    v: 1,
+    connectionId,
+    userId,
+    clientId: clientId ?? TEST_CLIENT,
+    clientName: "Example App",
+    nameVerified: true,
+    createdAt: now,
+    updatedAt: now,
+    write: false,
+    admin: false,
+    adminRevoked: false,
+  };
+  rec.write = write;
+  await putConnection(kv, rec, now);
 }
 
 function decodeHtml(s: string): string {
@@ -202,7 +283,7 @@ function decodeHtml(s: string): string {
 }
 
 let rpcId = 0;
-export async function mcp(token: string, method: string, params: Record<string, unknown> = {}, envOverrides: Partial<Env> = {}) {
+export async function mcp(token: string, method: string, params: Record<string, unknown> = {}, envOverrides: Partial<Env> = {}, counter: KvCounter = newCounter()) {
   const res = await call(
     new Request(`${BASE}/mcp`, {
       method: "POST",
@@ -215,7 +296,7 @@ export async function mcp(token: string, method: string, params: Record<string, 
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
     }),
-    makeEnv(newCounter(), envOverrides),
+    makeEnv(counter, envOverrides),
   );
   const text = await res.text();
   let body: unknown = null;

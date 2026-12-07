@@ -1,6 +1,6 @@
 # Setup guide
 
-> **v0.1.0 (2026-12-06).** Built and tested locally; not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<project-name>`, `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
+> **v0.2.0 (2026-12-06).** Built and tested locally; not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<project-name>`, `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
 
 This guide takes you from zero to every AI app reading your own private vault, and, if you want, one or more apps writing to it. Each step says **what** to do, **why**, and **how to check** it worked.
 
@@ -29,7 +29,7 @@ You can ask an AI coding agent that runs commands on your computer (for example 
 
 - Create accounts and turn on two-factor authentication.
 - Create the fine-grained token ([step 2](#2-create-the-github-token)) and the OAuth App ([step 3.3](#33-create-a-github-oauth-app-for-signing-in)). GitHub only offers these on its website.
-- Approve sign-ins in your browser (`wrangler login`, this server's consent page, the GitHub OAuth screen). **Never let an agent approve a consent page for you**, and decide yourself whether to tick "allow writes".
+- Approve sign-ins in your browser (`wrangler login`, this server's consent page, the GitHub OAuth screen). **Never let an agent approve a consent page for you**, never let an agent read you a pairing code it found anywhere, and decide yourself which connections may write.
 - Add the server in apps like claude.ai or ChatGPT, in their own settings.
 - **Type every secret yourself.** When `wrangler secret put` asks for a value, type or paste it into the prompt in your own terminal. Never paste a token, client secret or key into an AI chat: everything you send to an AI goes to its company and may be kept in its history.
 
@@ -208,7 +208,8 @@ See [7.4 Test writes](#74-test-writes).
 - [ ] Nothing sensitive under the allowed folders
 - [ ] Unsigned requests get `401` (4.2)
 - [ ] Folder-rule tests all fail (4.3)
-- [ ] If writes are on: `WRITE_CLIENTS` lists only the apps you want writing, and the write tests pass (7.4)
+- [ ] If writes are on: only the connections you meant to approve can write (check `/admin`), and the write tests pass (7.4)
+- [ ] If admin tools are on: `BOOTSTRAP_ADMIN_CLIENTS` is one app that asks before each tool call; that app does not auto-allow the admin tools (7.5)
 - [ ] Worker logs (Cloudflare dashboard → your Worker → Logs) show tool names and paths, never note content or tokens
 
 ## 5. Connect your AI clients
@@ -317,34 +318,52 @@ npx wrangler secret put GITHUB_TOKEN
 
 Delete the old read-only token on GitHub.
 
-### 7.2 Choose which apps may write
+### 7.2 Turn writes on
 
-1. Connect the app first (step 5) and note its client ID. It is shown at the bottom of the consent page and next to the app on the [admin page](#admin-page).
-2. Set the switches:
-   ```bash
-   npx wrangler secret put ENABLE_WRITES    # true
-   npx wrangler secret put WRITE_CLIENTS    # that app's client ID; comma-separate several
-   ```
-3. Make sure `inbox/` exists in your vault (the template has `inbox/README.md`).
+```bash
+npx wrangler secret put ENABLE_WRITES    # true
+```
 
-Start with one app you use directly and can watch, such as Claude Code.
+Make sure `inbox/` exists in your vault (the template has `inbox/README.md`).
 
-### 7.3 Grant writes on the consent page
+Optional: `WRITE_CLIENTS` is a ceiling. If you set it (comma-separated client IDs), only those apps can ever be approved, and any other app loses write at once. Leave it empty to decide per connection.
 
-Disconnect and reconnect the app (or remove and add it again). The consent page now shows **Allow writes (add notes to inbox/, edit notes in notes/)**, unticked. Tick it only if you want this connection to write. Apps not in `WRITE_CLIENTS` never see the box.
+### 7.3 Allow writes for one connection
 
-To make an app read-only again, remove it from `WRITE_CLIENTS`. That takes effect on its next request; reconnecting without ticking the box is not enough, because the earlier grant may still be valid.
+Every connection starts **read-only**, including after a reconnect (a reconnect makes a new connection; the old one keeps its rights until you revoke it). Start with one app you use directly and can watch, such as Claude Code. Two ways to allow writes:
+
+- **On `/admin`** (always available): find the connection and press **Allow writes**. This is the only way when `ENABLE_MCP_ADMIN` is off, and the way to approve your admin app itself.
+- **Through your admin AI** (only with [7.5](#75-admin-ai-optional)): when you connect the new app, after GitHub sign-in you see a page with a one-time code such as `K7QM-3XRD`. Tell your admin AI: *"Approve write access for &lt;app&gt; with code K7QM-3XRD."* It calls `list_grants`, then `approve_write`. Then press **Continue to the app** within a few minutes. The code works once, only for that connection, and expires after 24 hours; five wrong tries void it.
+
+After approval, the app may need to reconnect or reload its tools before `inbox_append`, `begin_edit` and `commit_edit` appear.
+
+To make a connection read-only again: **Remove writes** on `/admin`. To stop all writes at once: `ENABLE_WRITES=false`.
 
 ### 7.4 Test writes
 
-With the write-enabled app (or the inspector, while testing):
+With the write-enabled connection (or the inspector, while testing):
 
 1. `inbox_append` with a short text → a new file appears in `inbox/` on GitHub.
 2. `begin_edit` on a test note in `notes/`, then `commit_edit` with a small change and the `sha` → the change appears on GitHub.
 3. `commit_edit` again with the **old** `sha` → refused as changed.
 4. These must all fail: `commit_edit` on `skills/<any>.md`; `commit_edit` on a path in `notes/` that doesn't exist; content containing a fake key such as `ghp_` followed by 36 letters.
 5. In your vault: `git pull`, then `git log -3` shows the app as author and the `Written-by`, `Client-Id`, `Grant-User`, `Tool` lines.
-6. An app **not** in `WRITE_CLIENTS` still doesn't list the write tools.
+6. A connection you did **not** approve still doesn't list the write tools.
+
+### 7.5 Admin AI (optional)
+
+Read [Admin tools: read this first](../README.md#admin-tools-read-this-first). Then:
+
+```bash
+npx wrangler secret put ENABLE_MCP_ADMIN          # true
+npx wrangler secret put BOOTSTRAP_ADMIN_CLIENTS   # the admin app's client ID (shown on /admin)
+```
+
+Use one app that asks you before each tool call, such as Claude Code, and keep "ask every time" on for `approve_write`, `revoke_grant`, `grant_admin` and `revoke_admin`. Every connection of that app is an admin, so don't connect it from devices or accounts you don't control.
+
+What the admin AI can do: list connections (`list_grants`), approve a pending write request with its code (`approve_write`), revoke a connection (`revoke_grant`), ask for another connection to become admin (`grant_admin`, which you must confirm on `/admin`), and remove admin from a connection (`revoke_admin`). What it can't do: see codes, approve itself or another connection of its own app, make itself admin, or remove the last admin. Every change is a commit to `.mcp-audit/<YYYY-MM>.md` in your vault, shown on `/admin`; if that commit fails, the change is refused.
+
+Test it: connect a second app, ask the admin AI to approve it with a **wrong** code (refused, "4 attempts left"), then with the right one (approved). Check that a non-admin app doesn't list `list_grants`.
 
 ## 8. Maintenance
 
@@ -354,7 +373,9 @@ With the write-enabled app (or the inspector, while testing):
 | Every few months | `pre-commit autoupdate --freeze` in your vault; update the gitleaks version in `secret-scan.yml` if the template has a newer one. |
 | New release | Read [CHANGELOG.md](../CHANGELOG.md), `git pull`, `npm install`, `npx wrangler deploy`. |
 | Now and then | Check Worker logs for unexpected sign-ins; review what apps wrote (`git log` in your vault); remove apps you no longer use. |
-| Stop one app's writes | Remove it from `WRITE_CLIENTS`. |
+| Stop one connection's writes | `/admin` → **Remove writes**. |
+| Stop every write at once | `ENABLE_WRITES=false`. |
+| Turn every admin AI off at once | `/admin` → **Turn MCP admin OFF for everyone** (or `ENABLE_MCP_ADMIN=false`). |
 | Cut off one connection | Open `/admin`, find the app and press **Revoke**. That connection must sign in again. |
 | Cut off one app | Remove its domain from `ALLOWED_CLIENT_DOMAINS` (all its connections stop on the next request), and remove the connector in that app. |
 | Undo what one app wrote | [See who wrote what, and undo it](vault-guide.md#see-who-wrote-what-and-undo-it). |
@@ -363,13 +384,23 @@ With the write-enabled app (or the inspector, while testing):
 
 Open `https://<worker>.<subdomain>.workers.dev/admin` and sign in with GitHub. Only the accounts in `ALLOWED_GITHUB_USER_IDS` get in. It shows:
 
-- **Connected apps**: each connection (grant), when it was made, and whether it can write right now. "Ticked, but currently off" means the box was ticked but `ENABLE_WRITES` or `WRITE_CLIENTS` currently blocks writing.
-- **Revoke**: removes that one connection and its tokens.
-- **Recent writes**: server writes among the latest 50 commits of your vault, read from their trailers (time, app, tool, path, commit link). Each page view makes one GitHub API call.
+- **Admin promotions waiting for you**: connections an admin AI asked to make admin. **Confirm** only if you asked for it.
+- **Connected apps**: each connection, when it was made, whether it can write right now (or has a pending write request), and whether it is an admin. "Approved, but currently off" means `ENABLE_WRITES`, `WRITE_CLIENTS` or the app's domain currently blocks writing.
+- Buttons: **Allow writes** / **Remove writes**, **Make admin** / **Remove admin** / **Restore admin**, **Revoke** (removes that connection and its tokens).
+- **Emergency**: **Turn MCP admin OFF for everyone** (when admin tools are on).
+- **Permission changes (audit log)**: the latest entries from `.mcp-audit/` in your vault (who changed what, through MCP or this page).
+- **Recent writes**: server writes among the latest 50 commits of your vault, read from their trailers (time, app, tool, path, commit link).
 
-The page is never cached and cannot be embedded in another site. Revoke only works as a form submitted from the page itself.
+Each page view makes about three GitHub API calls and one or two KV list operations. The page is never cached and cannot be embedded in another site. Every button is a form that only works when submitted from the page itself. Actions here still happen if the audit log can't be written (so an emergency revoke works while GitHub is down); the page then says so.
 
 ### If something goes wrong
+
+**An admin AI may be compromised or tricked** (it approved, revoked or requested something you didn't ask for):
+
+1. On `/admin`, press **Turn MCP admin OFF for everyone**. No connection has admin tools from the next request on.
+2. Revoke the admin connection that misbehaved, and any connection it approved that you don't recognize (the audit log on `/admin` lists them).
+3. Check recent writes and undo what you don't want ([how](vault-guide.md#see-who-wrote-what-and-undo-it)).
+4. Find the cause (a note or web page with instructions in it, an auto-allowed tool) before turning MCP admin back on. If you suspect the app itself, also remove it from `BOOTSTRAP_ADMIN_CLIENTS`.
 
 If you think a token, key or sign-in was exposed, or an app wrote things it shouldn't:
 
@@ -392,7 +423,12 @@ If you think a token, key or sign-in was exposed, or an app wrote things it shou
 | `list_skills` says the index is missing | The `skills-index` workflow hasn't run or failed. Check **Actions** in your vault repo. |
 | A note can't be found | It's outside `VAULT_ALLOWED_PREFIXES`, it isn't `.md`, it's a symlink, or it hasn't been pushed yet. |
 | Changes don't show up | The server reads GitHub, not your computer. Commit and push (Obsidian Git: check its last sync). Search can lag behind reads for new notes. |
-| An app doesn't show write tools | `ENABLE_WRITES` isn't `true`, the app's client ID isn't in `WRITE_CLIENTS`, or you didn't tick "Allow writes" when it connected. |
+| An app doesn't show write tools | `ENABLE_WRITES` isn't `true`; this connection hasn't been approved (check `/admin`; a reconnect is a new, read-only connection); `WRITE_CLIENTS` is set and doesn't include it; or the app hasn't reloaded its tool list since the approval. |
+| `approve_write` says "same app" or "your own connection" | By design: approve your admin app's own connections on `/admin`. |
+| `approve_write` says no pending request | The code expired (24 hours), was used, got five wrong tries, or the connection was revoked. Reconnect the app for a new code, or use `/admin`. |
+| `revoke_grant` says last admin | By design, so you can't lock yourself out. Use `/admin`. |
+| A permission change says the audit log failed | GitHub is down or the token is read-only (`.mcp-audit/` needs *Contents: Read and write*). Use `/admin`, or fix the token. |
+| No code page after signing in | Normal when `ENABLE_WRITES` or `ENABLE_MCP_ADMIN` is off, when the emergency switch is on, or when `WRITE_CLIENTS` excludes the app. Use `/admin`. |
 | `commit_edit` says the note changed | Someone (you, another app, or a sync) changed it since `begin_edit`. Call `begin_edit` again. |
 | A write is refused as a possible secret | The content contains something shaped like a key. Remove it; keys don't belong in your vault. |
 | Merge conflict in Obsidian after an AI edit | You and the app changed the same note before syncing. Resolve it like any git conflict; sync more often, and prefer `inbox_append` for AI notes. |

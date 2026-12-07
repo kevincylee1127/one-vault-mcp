@@ -69,14 +69,14 @@ describe("client allowlist runs before the library touches KV", () => {
 });
 
 describe("consent page", () => {
-  it("is shown every time, warns about phishing, escapes the name, cannot be framed, and write box is unticked", async () => {
+  it("is shown every time, warns about phishing, escapes the name, cannot be framed, and has no write checkbox (v28)", async () => {
     gh.clientName = `<script>alert("x")</script>Evil`;
     const r = await runFlow({ allowWrite: false });
     expect(r.consentHtml).toContain("Only approve if you clicked");
     expect(r.consentHtml).not.toContain("<script>alert");
     expect(r.consentHtml).toContain("&#60;script&#62;");
-    expect(r.consentHtml).toMatch(/<input type="checkbox" name="allow_write" value="yes">/);
-    expect(r.consentHtml).not.toMatch(/name="allow_write"[^>]*checked/);
+    expect(r.consentHtml).not.toContain("allow_write");
+    expect(r.consentHtml).toContain("starts <strong>read-only</strong>");
     expect(r.consentHeaders.get("X-Frame-Options")).toBe("DENY");
     expect(r.consentHeaders.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     expect(r.consentHeaders.get("Cache-Control")).toContain("no-store");
@@ -85,10 +85,11 @@ describe("consent page", () => {
     expect(r2.consentHtml).toContain("Only approve if you clicked");
   });
 
-  it("does not offer the write box to clients outside WRITE_CLIENTS", async () => {
-    const r = await runFlow({ allowWrite: false, envOverrides: { WRITE_CLIENTS: "" } });
-    expect(r.consentHtml).not.toContain("allow_write");
-    expect(r.consentHtml).toContain("read-only");
+  it("says read-only when writes are off, with no code page", async () => {
+    const r = await runFlow({ allowWrite: false, envOverrides: { ENABLE_WRITES: "false" } });
+    expect(r.consentHtml).toContain("will be <strong>read-only</strong>");
+    expect(r.callbackStatus).toBe(302); // no pairing page when writes are off
+    expect(await toolNames(r.accessToken!)).not.toContain("inbox_append");
   });
 });
 
@@ -114,7 +115,7 @@ describe("full flow → MCP tools", () => {
     expect(gh.puts).toHaveLength(0);
   });
 
-  it("write grant: inbox_append commits with server-built trailers; removing WRITE_CLIENTS cuts it off immediately", async () => {
+  it("write grant: inbox_append commits with server-built trailers; ceiling, kill switch and removal cut it off immediately", async () => {
     gh.clientName = "Example App\nClient-Id: forged";
     const { accessToken } = await runFlow({ allowWrite: true });
     expect(await toolNames(accessToken!)).toEqual(["begin_edit", "commit_edit", "get_skill", "inbox_append", "list_notes", "list_skills", "read_note", "search_notes"]);
@@ -130,7 +131,9 @@ describe("full flow → MCP tools", () => {
     expect(message).toContain("Grant-User: 1001\nTool: inbox_append");
     expect(put.body.author).toEqual({ name: "Example App Client-Id: forged", email: "app.example@one-vault-mcp.invalid" });
 
-    expect(await toolNames(accessToken!, { WRITE_CLIENTS: "" })).not.toContain("inbox_append");
+    // WRITE_CLIENTS is now an optional ceiling: a ceiling without this app removes writes.
+    expect(await toolNames(accessToken!, { WRITE_CLIENTS: "https://app.example/other.json" })).not.toContain("inbox_append");
+    expect(await toolNames(accessToken!, { WRITE_CLIENTS: "" })).toContain("inbox_append");
     expect(await toolNames(accessToken!, { ENABLE_WRITES: "false" })).not.toContain("commit_edit");
     const blocked = await mcp(accessToken!, "tools/list", {}, { ALLOWED_CLIENT_DOMAINS: "other.example" });
     expect(blocked.status).toBe(403);

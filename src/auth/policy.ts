@@ -1,4 +1,4 @@
-import { SCOPE_READ, SCOPE_WRITE, type Config } from "../config";
+import { SCOPE_READ, type Config } from "../config";
 import { cimdHost } from "../vault/provenance";
 
 /**
@@ -11,15 +11,19 @@ export interface GrantProps {
   clientName: string;
   /** true when the client is a CIMD client on a verified domain. */
   nameVerified: boolean;
-  /** The user ticked "Allow writes" on the consent page. */
-  write: boolean;
+  /**
+   * Our own stable ID for this connection (one OAuth grant). Keys the
+   * permission record perm:conn:{connectionId} (design 附錄 C.5). Write and
+   * admin rights are NOT in props: the library cannot change props later.
+   */
+  connectionId: string;
 }
 
-/** Unencrypted grant metadata, readable by listUserGrants() for /admin. */
+/** Unencrypted grant metadata, readable by listUserGrants() for list_grants and /admin. */
 export interface GrantMetadata {
   clientName: string;
   nameVerified: boolean;
-  write: boolean;
+  connectionId: string;
 }
 
 export type ClientDecision =
@@ -58,28 +62,6 @@ function safeHost(value: string): string {
   }
 }
 
-/** Whether the consent page may offer "Allow writes" to this client. */
-export function canOfferWrite(clientId: string, cfg: Config): boolean {
-  return cfg.enableWrites && cfg.writeClients.has(clientId);
-}
-
-/**
- * The three write conditions (design A.2), evaluated on every call:
- * 1. ENABLE_WRITES=true, 2. client_id is in WRITE_CLIENTS (exact),
- * 3. the user ticked "Allow writes" (grant props) and the token carries vault:write.
- */
-export function canWrite(cfg: Config, auth: { clientId?: string; scope: string[] }, props: GrantProps): boolean {
-  const clientId = auth.clientId ?? "";
-  return (
-    cfg.enableWrites &&
-    clientId.length > 0 &&
-    clientId === props.clientId &&
-    cfg.writeClients.has(clientId) &&
-    props.write === true &&
-    auth.scope.includes(SCOPE_WRITE)
-  );
-}
-
 export function hasReadScope(scope: string[]): boolean {
   return scope.includes(SCOPE_READ);
 }
@@ -92,6 +74,7 @@ export function isGrantProps(value: unknown): value is GrantProps {
     typeof v.clientId === "string" &&
     typeof v.clientName === "string" &&
     typeof v.nameVerified === "boolean" &&
-    typeof v.write === "boolean"
+    typeof v.connectionId === "string" &&
+    /^c_[A-Za-z0-9_-]{16}$/.test(v.connectionId)
   );
 }

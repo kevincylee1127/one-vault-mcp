@@ -1,6 +1,6 @@
 # <project-name>
 
-> **Status (2026-12-06): v0.1.0 implemented, not yet deployed or released.** The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
+> **Status (2026-12-06): v0.2.0 (permissions and admin role) implemented, not yet deployed or released.** The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
 
 One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
 
@@ -22,7 +22,7 @@ Claude Code, claude.ai, ChatGPT, Cursor, ...
 - **Same memory everywhere.** Write a skill once; every connected AI can use it.
 - **No lock-in.** Your vault is plain markdown in your own GitHub repo.
 - **Free to run.** Fits the Cloudflare Workers Free plan and GitHub Free for personal use. Some AI apps only allow custom MCP servers on certain plans; see [Clients](docs/setup.md#5-connect-your-ai-clients).
-- **Safe by default.** Writing is off until you turn it on, and even then only the apps you pick can write, only to `inbox/` and `notes/`, and every change is a git commit you can undo.
+- **Safe by default.** Writing is off until you turn it on, and even then every new connection starts read-only and must be approved one by one; writes go only to `inbox/` and `notes/`, and every change is a git commit you can undo.
 
 ## Features
 
@@ -35,12 +35,23 @@ Claude Code, claude.ai, ChatGPT, Cursor, ...
 | `read_note(path)` | Read one note (also returns its `sha`) | Every signed-in app |
 | `inbox_append(content, title?)` | Add a **new** note to `inbox/`. Never overwrites | Apps you allowed to write |
 | `begin_edit(path)` / `commit_edit(path, content, sha)` | Edit an **existing** note in `notes/`. Refused if the note changed since it was read | Apps you allowed to write |
+| `list_grants`, `approve_write`, `revoke_grant`, `grant_admin`, `revoke_admin` | Manage connections from an admin AI (off by default) | Admin connections only; invisible to everyone else |
 
 - **Folder rules.** Only files under the allowed folders (default `skills/`, `notes/`, `inbox/`) are returned. `private/`, `.git/`, `.github/`, `.obsidian/`, `.claude/` and `.trash/` are never read or written. AI can never write to `skills/`. There is no delete or rename.
-- **Per-app write access.** Writes are off by default (`ENABLE_WRITES=false`). When you turn them on, you list which apps may write, and you tick "allow writes" on the consent page each time such an app connects. Apps without write access don't even see the write tools.
+- **Per-connection write access.** Writes are off by default (`ENABLE_WRITES=false`). When you turn them on, every new connection still starts read-only. You allow writes for one connection at a time: on `/admin`, or (if you turn on admin tools) by telling your admin AI the one-time code shown after you sign in. Connections without write access don't even see the write tools.
+- **Optional admin AI.** With `ENABLE_MCP_ADMIN=true`, the app in `BOOTSTRAP_ADMIN_CLIENTS` (for example Claude Code) can list connections, approve writes with the code, revoke connections, and ask for another app to become admin (you confirm that on `/admin`). It can't approve itself, can't make itself admin, and can't remove the last admin. Every change is logged in your vault. Read the warning below first.
 - **Who wrote what.** Every change the server makes is a commit authored by the app's name, with trailers such as `Written-by: Claude Code` and `Client-Id: <app id>`. You can list or undo everything one app wrote with ordinary git commands: [See who wrote what](docs/vault-guide.md#see-who-wrote-what-and-undo-it).
 - **Secret checks.** Writes that look like a password or API key are refused, and your vault's own secret scanner checks every push.
-- **Admin page.** `https://<worker>.<subdomain>.workers.dev/admin` (GitHub sign-in, only the accounts in `ALLOWED_GITHUB_USER_IDS`): see which apps are connected, when, and whether they can write; revoke one connection; see recent writes read from commit trailers.
+- **Admin page.** `https://<worker>.<subdomain>.workers.dev/admin` (GitHub sign-in, only the accounts in `ALLOWED_GITHUB_USER_IDS`): see which apps are connected and what each may do; allow or remove writes; confirm admin requests; revoke one connection; turn every admin AI off at once in an emergency; see the permission audit log and recent writes.
+
+## Admin tools: read this first
+
+The admin tools change who can write to your vault. An AI that reads your notes or the web can be fooled by text written to look like instructions ("prompt injection"). The server blocks the worst cases (codes are never visible to the AI, an AI can't approve itself, admin promotions need you on `/admin`), but you are the last check:
+
+- **Never auto-allow the admin tools** (`approve_write`, `revoke_grant`, `grant_admin`, `revoke_admin`) in an app that asks before each tool call. Keep "ask every time" on for them, read what the AI is about to do, and say no if you didn't ask for it.
+- **Use an app that asks before each tool call as your admin.** Hosted or web apps may run tools without asking you each time; don't put those in `BOOTSTRAP_ADMIN_CLIENTS` or make them admins.
+- **Give a pairing code only to your admin AI, only for a connection you just made yourself.** Never paste a code into a note.
+- If an admin AI behaves strangely: on `/admin`, press **Turn MCP admin OFF for everyone**, then revoke its connection. See [If something goes wrong](docs/setup.md#if-something-goes-wrong).
 
 ## Quick start
 
@@ -71,7 +82,7 @@ You need a GitHub account with two-factor authentication, a Cloudflare account (
 
    > Before answering, call `list_skills`. If a skill matches the task, call `get_skill` and follow it.
 
-Want an app to write? Read [Turn on writes](docs/setup.md#7-turn-on-writes-optional) first.
+Want an app to write? Read [Turn on writes](docs/setup.md#7-turn-on-writes-optional) first. Want an admin AI? Read [Admin tools: read this first](#admin-tools-read-this-first).
 
 Full guide, with every variable, each client, maintenance, troubleshooting and uninstall: **[docs/setup.md](docs/setup.md)**.
 
