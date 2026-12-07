@@ -228,9 +228,13 @@ Support for custom MCP servers changes often and depends on your plan with each 
 claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp
 ```
 
-Then run `/mcp` inside Claude Code and sign in. Claude Code needs a paid Claude plan or API access. Claude Code is the suggested first app for writes ([step 7](#7-turn-on-writes-optional)).
+Then run `/mcp` inside Claude Code (or `claude mcp login vault`) and sign in. Claude Code needs a paid Claude plan or API access to *use* tools; signing in to the server itself does not. Claude Code is the suggested first app for writes ([step 7](#7-turn-on-writes-optional)).
 
-*Last verified: not yet verified (including which domain and client ID it uses).*
+- Domain for `ALLOWED_CLIENT_DOMAINS`: `claude.ai`
+- Client ID (for `BOOTSTRAP_ADMIN_CLIENTS` / `WRITE_CLIENTS`): `https://claude.ai/oauth/claude-code-client-metadata`
+- Redirect: `http://localhost:<random port>/callback` (set `MCP_OAUTH_CALLBACK_PORT` to fix the port)
+
+*Last verified: 2026-12-07, Claude Code 2.1.337 against a local `wrangler dev` with a fake GitHub (sign-in, Connected page, token exchange, "Connected" status). Not yet verified against a deployed Worker.*
 
 ### claude.ai, Claude Desktop and mobile
 
@@ -240,13 +244,19 @@ Then run `/mcp` inside Claude Code and sign in. Claude Code needs a paid Claude 
 
 A connector added on the web also appears in Claude Desktop and the mobile apps. On the Free plan you can add **one** custom connector.
 
-*Last verified: plan limits per Claude Help Center, 2026-12-04. Connection itself not yet verified.*
+- Domain: `claude.ai` (the same domain as Claude Code, so allowing one allows both; admin and write rights stay per client ID and per connection)
+- Client ID: `https://claude.ai/oauth/mcp-oauth-client-metadata`, redirect `https://claude.ai/api/mcp/auth_callback`. Requests come from Anthropic's servers (`160.79.104.0/21`), not your browser.
+
+*Last verified: plan limits per Claude Help Center, 2026-12-04; client ID and redirect per Anthropic's connector docs and the live metadata document, 2026-12-07; the document passes this server's consent page locally. A real connection is not yet verified.*
 
 ### ChatGPT
 
 Custom MCP connectors depend on your ChatGPT plan, and are only available on the web. As of 2026-12-06, OpenAI's help pages say Free and Go can't add custom MCP servers, Pro can use read-only (search and fetch) connectors, and Business, Enterprise and Edu have full support; Plus is unclear. Read-only support is enough for the read tools; whether ChatGPT can use the write tools is not verified.
 
-*Last verified: not yet verified.*
+- Domain: `chatgpt.com`
+- Client ID: `https://chatgpt.com/oauth/client.json` (stable, because this server returns `iss`), redirect `https://chatgpt.com/connector_platform_oauth_redirect`. Its document asks for `private_key_jwt` at the token endpoint.
+
+*Last verified: client ID per OpenAI's docs and the live metadata document, 2026-12-07; the document passes this server's consent page locally. The token exchange (signed client assertion) and a real connection are not yet verified.*
 
 ### Cursor
 
@@ -262,7 +272,9 @@ Add to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
 }
 ```
 
-*Last verified: not yet verified.*
+Cursor does **not** use Client ID Metadata Documents (as of 2026-12-07 its docs describe dynamic client registration or a static client ID). With `ENABLE_DCR=false` (the default) it can't connect. To use it you would have to set `ENABLE_DCR=true`, which lets any app register itself; read the warning in [configuration.md](configuration.md#optional) first. A local simulation of its registration (three redirect URIs, desktop uses `http://localhost:8787/callback`) worked.
+
+*Last verified: 2026-12-07 from documentation and a local simulation only.*
 
 ### Other clients
 

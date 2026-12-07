@@ -4,6 +4,12 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 ## Unreleased
 
+### Fixes found by the 2026-12-07 local end-to-end self-test
+
+- Creating a note no longer reports "already exists" (and retries under a new name) when GitHub refuses the write for another reason, such as a rejected author email. Only GitHub's `"sha" wasn't supplied` answer means the file exists; any other `422` is reported as `upstream_error`.
+- Base64 encoding/decoding uses the native `node:buffer` (already enabled by `nodejs_compat`) instead of a pure-JS loop. In a local benchmark this cut CPU for a 250 KB `inbox_append` from about 16 ms to about 7 ms.
+- New local end-to-end harness in `test/e2e/` (test-only; not part of the deployed Worker).
+
 ### 0.2.0 (permissions and admin role, implemented 2026-12-06, not yet deployed or tagged)
 
 - **Breaking:** the consent page no longer has an "Allow writes" checkbox, and tokens carry only `vault:read`. Every connection starts read-only and is approved for writes one connection at a time (on `/admin`, or by an admin AI with a one-time code). Grants made by 0.1.0 have no connection ID and must reconnect.

@@ -1,0 +1,7 @@
+{
+  "name": "one-vault-mcp-e2e",
+  "private": true,
+  "type": "module",
+  "description": "TEST-ONLY local e2e harness (fake GitHub + real MCP SDK client). Not part of the Worker.",
+  "dependencies": { "@modelcontextprotocol/client": "2.4.0" }
+}

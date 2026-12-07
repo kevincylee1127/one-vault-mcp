@@ -1,0 +1,11 @@
+// TEST-ONLY config for local e2e (`npx wrangler dev -c test/e2e/wrangler.e2e.jsonc`).
+// Never deploy this file. Same flags/bindings as ../../wrangler.jsonc, different `main`.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "one-vault-mcp-e2e",
+  "main": "worker-e2e.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["global_fetch_strictly_public", "nodejs_compat"],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "e2e-local-only" }],
+  "dev": { "port": 8788, "ip": "127.0.0.1" }
+}

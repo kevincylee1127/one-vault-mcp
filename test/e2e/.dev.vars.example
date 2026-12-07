@@ -1,0 +1,14 @@
+# TEST-ONLY fake values for the local e2e harness. Copy to .dev.vars (git-ignored). Nothing here is a real credential.
+GITHUB_TOKEN=github_pat_e2e_fake
+VAULT_REPO=kevin-test/vault
+GITHUB_CLIENT_ID=Ov23li_e2e_fake
+GITHUB_CLIENT_SECRET=e2e_fake_secret_not_real
+ALLOWED_GITHUB_USER_IDS=1001
+ALLOWED_CLIENT_DOMAINS=client.test,claude.ai,chatgpt.com
+ENABLE_WRITES=true
+WRITE_CLIENTS=
+ENABLE_DCR=false
+ENABLE_MCP_ADMIN=true
+BOOTSTRAP_ADMIN_CLIENTS=https://client.test/oauth/admin.json,https://claude.ai/oauth/claude-code-client-metadata
+E2E_FAKE_UPSTREAM=http://127.0.0.1:9787
+E2E_FAKE_HOSTS=github.com,api.github.com,client.test,evil.test,claude.ai,chatgpt.com
