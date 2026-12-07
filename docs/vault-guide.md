@@ -75,6 +75,7 @@ Delete or replace the example files whenever you like.
 | `private/` | **Never** | **Never** | Personal notes you keep in the vault but never want served |
 | Anything else | No (unless you add it to `VAULT_ALLOWED_PREFIXES`) | **Never** | Your own files |
 | `.obsidian/`, `.git/`, `.github/`, `.claude/`, `.trash/` | **Never** | **Never** | Blocked by the server whatever the settings |
+| `.mcp-audit/` | **Never** | **Never** by AI; the server itself adds one line per permission change | The permission audit log (who allowed or removed writes and admin, and when). Don't edit it; read it on `/admin` or with `git log -- .mcp-audit` |
 
 The readable folders are set by `VAULT_ALLOWED_PREFIXES` (see [configuration](configuration.md)). The writable folders are fixed. No app can delete or rename anything. Only `.md` files are served, and symlinks are refused.
 
