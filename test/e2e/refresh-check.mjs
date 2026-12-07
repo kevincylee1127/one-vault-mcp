@@ -1,0 +1,14 @@
+import { connect, SERVER } from "./lib.mjs";
+const ID = "https://client.test/oauth/reader.json";
+const a = await connect(ID, "r");
+const old = a.provider._tokens.refresh_token;
+const post = (rt, cid = ID) => fetch(`${SERVER}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: rt, client_id: cid }) }).then(async (r) => [r.status, await r.json()]);
+const [s1, j1] = await post(old); console.log("1st refresh", s1, Object.keys(j1));
+const [s2, j2] = await post(old); console.log("reuse old refresh (2nd time)", s2, JSON.stringify(j2));
+const [s3, j3] = await post(j1.refresh_token); console.log("use the refresh token from the 1st response after the old one was reused", s3, JSON.stringify(j3));
+const [s4, j4] = await post("1001:bogus:bogus"); console.log("bogus refresh", s4, JSON.stringify(j4));
+const [s5, j5] = await post(j2.refresh_token, "https://client.test/oauth/admin.json"); console.log("other client_id", s5, JSON.stringify(j5));
+const raw = await fetch(`${SERVER}/mcp`, { method: "POST", headers: { authorization: `Bearer ${j2.access_token}`, origin: "https://claude.ai", "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+console.log("/mcp with browser Origin https://claude.ai ->", raw.status, (await raw.text()).slice(0, 160));
+const raw2 = await fetch(`${SERVER}/mcp`, { method: "POST", headers: { authorization: `Bearer ${j2.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+console.log("/mcp same token without Origin ->", raw2.status);

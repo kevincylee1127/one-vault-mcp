@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { ToolError } from "../errors";
 
 /**
@@ -63,21 +64,17 @@ export function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+// Native base64 via node:buffer (nodejs_compat is already required). The
+// previous pure-JS btoa/atob loops cost ~9 ms CPU for a 250 KB write and
+// ~4.5 ms for a 900 KB read in the 2026-12-07 local benchmark, a large share of
+// the Free plan's 10 ms (self-test 2026-12-07, finding P1).
 export function utf8ToBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
+  return Buffer.from(text, "utf8").toString("base64");
 }
 
 export function base64ToUtf8(b64: string): string {
-  const binary = atob(b64.replace(/\s+/g, ""));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder("utf-8").decode(bytes);
+  // GitHub wraps base64 at 60 columns; Buffer ignores the whitespace.
+  return Buffer.from(b64, "base64").toString("utf8");
 }
 
 /** Git blob SHA-1 of a UTF-8 string, used to detect "no change" without a request. */
@@ -190,7 +187,15 @@ export class GitHubStorage implements VaultStorage {
       if (res.status === 200) throw new ToolError("upstream_error", "GitHub reported an update where a create was expected.");
       return { ok: true, result: await writeResult(res) };
     }
-    if (res.status === 422) return { ok: false, reason: "exists" };
+    if (res.status === 422) {
+      // Only GitHub's `"sha" wasn't supplied` answer means "a file is already
+      // there". Any other 422 (e.g. a refused author email, a validation error)
+      // is a real failure and must not be retried under a new name (self-test
+      // 2026-12-07, bug B1).
+      const text = await res.text().catch(() => "");
+      if (/\bsha\b/i.test(text)) return { ok: false, reason: "exists" };
+      this.fail(res, "a file create");
+    }
     if (res.status === 409) return { ok: false, reason: "conflict" };
     this.fail(res, "a file create");
   }

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { checkClient, type GrantProps } from "../src/auth/policy";
 import { isEffectiveWriter, type ConnectionRecord } from "../src/perm/store";
 import { ToolError } from "../src/errors";
-import { GitHubStorage, gitBlobSha, utf8ToBase64 } from "../src/github/storage";
+import { base64ToUtf8, GitHubStorage, gitBlobSha, utf8ToBase64 } from "../src/github/storage";
 import { TEST_CLIENT, testConfig } from "./helpers";
 
 const props = (o: Partial<GrantProps> = {}): GrantProps => ({
@@ -101,6 +101,24 @@ describe("GitHubStorage (mocked fetch)", () => {
     expect(await s.createFile("inbox/x.md", "hi", "msg", { name: "A", email: "a@one-vault-mcp.invalid" })).toEqual({ ok: false, reason: "exists" });
     expect(body).not.toHaveProperty("sha");
     expect(body).not.toHaveProperty("branch");
+  });
+
+  it("create: a 422 that is not about sha (e.g. refused author email) is an upstream error, not 'exists'", async () => {
+    const f = vi.fn(async () => json({ message: "Invalid request.\n\nauthor.email is invalid" }, 422));
+    const s = new GitHubStorage("tok", "octo/vault", f as unknown as typeof fetch);
+    await expect(s.createFile("inbox/x.md", "hi", "msg", { name: "A", email: "a@one-vault-mcp.invalid" })).rejects.toMatchObject({ code: "upstream_error" });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("base64 helpers: UTF-8 round trip, GitHub's 60-column wrapping, large input", () => {
+    const text = "héllo 世界 🙂\n" + "x".repeat(300_000);
+    const b64 = utf8ToBase64(text);
+    expect(b64).toBe(btoa(String.fromCharCode(...new TextEncoder().encode("héllo 世界 🙂\n"))).slice(0, 8) + b64.slice(8));
+    expect(base64ToUtf8(b64)).toBe(text);
+    const wrapped = b64.replace(/(.{60})/g, "$1\n");
+    expect(base64ToUtf8(wrapped)).toBe(text);
+    expect(utf8ToBase64("hé")).toBe("aMOp");
+    expect(base64ToUtf8("aMOp\n")).toBe("hé");
   });
 
   it("maps rate limits to a clear error and never retries", async () => {
