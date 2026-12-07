@@ -5,12 +5,25 @@ import {
   type ConsentDescription,
   type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
-import { loadConfig, SCOPE_READ, SCOPE_WRITE, type Config, type Env } from "../config";
+import { loadConfig, SCOPE_READ, type Config, type Env } from "../config";
+import { GitHubStorage } from "../github/storage";
+import { appendAudit } from "../perm/audit";
+import {
+  formatCode,
+  getSettings,
+  hashCode,
+  newConnectionId,
+  newPairingCode,
+  PENDING_TTL_MS,
+  putConnection,
+  shouldCreatePending,
+  type ConnectionRecord,
+} from "../perm/store";
 import { errorPage, escapeHtml, htmlResponse, mergeHeaders, securityHeaders } from "../html";
 import { consoleLogger, type Logger } from "../log";
 import { sanitizeOneLine } from "../vault/provenance";
 import { githubAuthorizeUrl, githubUserIdFromCode, GitHubLoginError, randomToken } from "./github-login";
-import { canOfferWrite, checkClient, type ClientDecision, type GrantMetadata, type GrantProps } from "./policy";
+import { checkClient, type ClientDecision, type GrantMetadata, type GrantProps } from "./policy";
 
 /**
  * /authorize and /callback. Order (audit A1): our client allowlist check
@@ -22,7 +35,6 @@ export const CALLBACK_PATH = "/callback";
 
 interface UpstreamData {
   verifier: string;
-  write: boolean;
   clientName: string;
   nameVerified: boolean;
 }
@@ -43,7 +55,19 @@ export function clientRefusedPage(decision: Exclude<ClientDecision, { allowed: t
   return errorPage("Bad request", "The request has no client_id.", 400);
 }
 
-function consentPage(details: ConsentDescription, handle: string, offerWrite: boolean): string {
+/**
+ * v28 (design 附錄 C): there is no write checkbox any more. Every connection
+ * starts read-only; write is approved later per connection, by an admin AI
+ * with the one-time code shown after sign-in, or on /admin.
+ */
+function writeNote(cfg: Config): string {
+  if (!cfg.enableWrites) return `<p class="muted">This connection will be <strong>read-only</strong>.</p>`;
+  return cfg.enableMcpAdmin
+    ? `<p class="muted">This connection starts <strong>read-only</strong>. After you sign in you will see a one-time code. Writes are allowed only if you give that code to your admin AI, or allow them on <code>/admin</code>.</p>`
+    : `<p class="muted">This connection starts <strong>read-only</strong>. You can allow writes for it later on <code>/admin</code>.</p>`;
+}
+
+function consentPage(details: ConsentDescription, handle: string, cfg: Config): string {
   const name = escapeHtml(sanitizeOneLine(details.clientName, 80) || details.clientId);
   const origin = details.clientDomain
     ? `Published by <strong>${escapeHtml(details.clientDomain)}</strong> (verified domain).`
@@ -51,9 +75,7 @@ function consentPage(details: ConsentDescription, handle: string, offerWrite: bo
   const loopback = details.redirectIsLoopback
     ? `<p class="danger"><strong>Access will be sent to a program on this computer.</strong> Any local program can claim to be ${name}. Continue only if you just started connecting from that program.</p>`
     : "";
-  const writeBox = offerWrite
-    ? `<p><label><input type="checkbox" name="allow_write" value="yes"> <strong>Allow writes</strong> (add notes to <code>inbox/</code>, edit existing notes in <code>notes/</code>). Leave unticked for read-only.</label></p>`
-    : `<p class="muted">This connection will be <strong>read-only</strong>.</p>`;
+  const writeBox = writeNote(cfg);
   return `<h1>Allow ${name} to read your vault?</h1>
 <p class="warn"><strong>Only approve if you clicked "connect" in this app yourself, just now.</strong> Someone can send you a link that looks exactly like this page; approving it would give <em>their</em> account access to your notes.</p>
 <p>${origin}</p>
@@ -110,12 +132,11 @@ async function showConsent(request: Request, cfg: Config, oauth: OAuthHelpers): 
   const authRequest = await oauth.parseAuthRequest(request);
   const details = await oauth.describeConsent(authRequest); // a failed lookup leaves nothing in KV
   const consent = await oauth.beginConsent(authRequest); // consent is never remembered (v18)
-  const offerWrite = canOfferWrite(authRequest.clientId, cfg);
   const formTargets = ["'self'", "https://github.com"];
   const ro = redirectOrigin(details.redirectUri);
   if (ro) formTargets.push(ro); // the Deny redirect goes back to the app
   const headers = mergeHeaders(consent.headers, securityHeaders(formTargets));
-  return htmlResponse(`Authorize ${details.clientName}`, consentPage(details, consent.handle, offerWrite), 200, headers);
+  return htmlResponse(`Authorize ${details.clientName}`, consentPage(details, consent.handle, cfg), 200, headers);
 }
 
 async function submitConsent(request: Request, cfg: Config, oauth: OAuthHelpers, log: Logger): Promise<Response> {
@@ -125,23 +146,18 @@ async function submitConsent(request: Request, cfg: Config, oauth: OAuthHelpers,
     const denied = await oauth.denyConsent(request, handle);
     return new Response(null, { status: 302, headers: denied.headers });
   }
-  const wantsWrite = form.get("allow_write") === "yes";
-  // Scopes are decided here, not by the client: read always, write only when
-  // offered AND ticked.
-  const approvedProbe = await oauth.approveConsent(request, handle, {
-    scope: [SCOPE_READ, ...(wantsWrite ? [SCOPE_WRITE] : [])],
-  });
+  // Scopes are decided here, not by the client: always vault:read only.
+  // Write is not a scope any more (design 附錄 C.4): it lives in perm:conn.
+  const approvedProbe = await oauth.approveConsent(request, handle, { scope: [SCOPE_READ] });
   const authRequest = approvedProbe.request;
   const decision = checkClient(authRequest.clientId, cfg);
   if (!decision.allowed) return clientRefusedPage(decision);
-  const write = wantsWrite && canOfferWrite(authRequest.clientId, cfg);
-  if (!write) authRequest.scope = authRequest.scope.filter((s) => s !== SCOPE_WRITE);
+  authRequest.scope = [SCOPE_READ];
 
   const details = await oauth.describeConsent(authRequest);
   const verifier = randomToken(48);
   const data: UpstreamData = {
     verifier,
-    write,
     clientName: sanitizeOneLine(details.clientName, 64),
     nameVerified: Boolean(details.clientDomain),
   };
@@ -152,7 +168,7 @@ async function submitConsent(request: Request, cfg: Config, oauth: OAuthHelpers,
     await githubAuthorizeUrl({ clientId: cfg.githubClientId, redirectUri, state, verifier }),
   );
   headers.set("Cache-Control", "no-store");
-  log({ event: "consent_approved", client: authRequest.clientId, result: write ? "read_write" : "read" });
+  log({ event: "consent_approved", client: authRequest.clientId, result: "read" });
   return new Response(null, { status: 302, headers });
 }
 
@@ -206,26 +222,91 @@ export async function handleCallback(
     return errorPage("Not allowed", "This GitHub account is not allowed to use this server.", 403);
   }
 
-  const write = data.write && canOfferWrite(original.clientId, cfg);
-  const scope = write ? original.scope : original.scope.filter((s) => s !== SCOPE_WRITE);
-  if (!scope.includes(SCOPE_READ)) scope.push(SCOPE_READ);
+  const connectionId = newConnectionId();
   const props: GrantProps = {
     userId,
     clientId: original.clientId,
     clientName: data.clientName,
     nameVerified: data.nameVerified,
-    write,
+    connectionId,
   };
-  const metadata: GrantMetadata = { clientName: data.clientName, nameVerified: data.nameVerified, write };
+  const metadata: GrantMetadata = { clientName: data.clientName, nameVerified: data.nameVerified, connectionId };
   const { redirectTo } = await oauth.completeAuthorization({
     request: original,
     userId,
     metadata,
-    scope,
+    scope: [SCOPE_READ],
     props,
   });
-  log({ event: "grant_created", user: userId, client: original.clientId, result: write ? "read_write" : "read" });
-  headers.set("Location", redirectTo);
+  log({ event: "grant_created", user: userId, client: original.clientId, result: "read" });
+
+  // Pending write request + one-time pairing code (design 附錄 C.6).
+  let pairingCode: string | null = null;
+  let pendingFailed = false;
+  if (cfg.enableWrites && cfg.enableMcpAdmin) {
+    try {
+      const settings = await getSettings(env.OAUTH_KV);
+      if (shouldCreatePending(cfg, settings, original.clientId)) {
+        const now = Date.now();
+        const plain = newPairingCode();
+        const rec: ConnectionRecord = {
+          v: 1,
+          connectionId,
+          userId,
+          clientId: original.clientId,
+          clientName: data.clientName,
+          nameVerified: data.nameVerified,
+          createdAt: now,
+          updatedAt: now,
+          write: false,
+          admin: false,
+          adminRevoked: false,
+          pendingWrite: { codeHash: await hashCode(cfg.githubClientSecret, connectionId, plain), createdAt: now, expiresAt: now + PENDING_TTL_MS, failures: 0 },
+        };
+        await putConnection(env.OAUTH_KV, rec, now);
+        pairingCode = plain;
+        if (cfg.githubToken && cfg.vaultRepo) {
+          // Best effort: a sign-in must not fail because GitHub is slow.
+          await appendAudit(new GitHubStorage(cfg.githubToken, cfg.vaultRepo, fetcher), {
+            action: "write_requested",
+            via: "sign-in",
+            userId,
+            targetConnection: connectionId,
+            targetClient: original.clientId,
+            targetName: data.clientName,
+          }).catch(() => {});
+        }
+      }
+    } catch {
+      pendingFailed = true; // e.g. KV daily write limit: the connection stays read-only
+    }
+  }
   headers.set("Cache-Control", "no-store");
-  return new Response(null, { status: 302, headers });
+  if (pairingCode === null && !pendingFailed) {
+    headers.set("Location", redirectTo);
+    return new Response(null, { status: 302, headers });
+  }
+  return connectedPage(redirectTo, data.clientName, data.nameVerified, connectionId, pairingCode, headers);
+}
+
+/**
+ * Shown once, after the allowlisted owner signed in, before returning to the
+ * app. The code exists only here and as an HMAC in KV.
+ */
+function connectedPage(redirectTo: string, clientName: string, nameVerified: boolean, connectionId: string, code: string | null, libHeaders: Headers): Response {
+  const name = escapeHtml(clientName || "this app") + (nameVerified ? "" : " <span class=muted>(unverified name)</span>");
+  const body = code
+    ? `<h1>Connected: ${name} (read-only)</h1>
+<p>To let this connection <strong>write</strong>, tell your admin AI (for example Claude Code):</p>
+<p style="font-size:1.6rem;letter-spacing:.15rem"><strong><code>${escapeHtml(formatCode(code))}</code></strong></p>
+<p>Say something like: <em>"Approve write access for ${escapeHtml(clientName)} with code ${escapeHtml(formatCode(code))}."</em></p>
+<p class="warn"><strong>Only do this if you started this connection yourself, just now.</strong> Never paste this code into a note, a web page or a chat with anyone else. The code works once, for this connection only, and expires in 24 hours. Five wrong tries void it.</p>
+<p class="muted">Connection ID: <code>${escapeHtml(connectionId)}</code>. If you do not want writes, just continue: it stays read-only.</p>
+<p><a href="${escapeHtml(redirectTo)}"><strong>Continue to the app →</strong></a> (do this within a few minutes)</p>`
+    : `<h1>Connected: ${name} (read-only)</h1>
+<p>A write request could not be created right now. You can allow writes for this connection on <code>/admin</code>.</p>
+<p><a href="${escapeHtml(redirectTo)}"><strong>Continue to the app →</strong></a></p>`;
+  const out = securityHeaders(["'none'"]);
+  for (const c of libHeaders.getSetCookie()) out.append("Set-Cookie", c);
+  return htmlResponse("Connected", body, 200, out);
 }

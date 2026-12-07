@@ -1,6 +1,6 @@
 # Configuration
 
-> **v0.1.0 (2026-12-06).** Checked against `@cloudflare/workers-oauth-provider` 1.4.0. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS` and `ENABLE_DCR` are this project's own settings, enforced by this server before the library runs.
+> **v0.2.0 (2026-12-06, unreleased).** Checked against `@cloudflare/workers-oauth-provider` 1.4.0. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_DCR`, `ENABLE_MCP_ADMIN` and `BOOTSTRAP_ADMIN_CLIENTS` are this project's own settings, enforced by this server. v0.2.0 replaces the consent-page "allow writes" checkbox with per-connection approval (see [Permissions](#permissions)).
 
 All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), never committed files. For local development, put **test** values in `.dev.vars` (copy `.dev.vars.example`). `.dev.vars` is in `.gitignore`; never commit it.
 
@@ -20,8 +20,10 @@ All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), n
 | Name | Default | Example | What it does |
 |---|---|---|---|
 | `VAULT_ALLOWED_PREFIXES` | `skills/,notes/,inbox/` | `skills/,notes/` | Comma-separated folders the server may **read**. Everything else is hidden. Remove `inbox/` if you don't want AI to read notes other AIs added. |
-| `ENABLE_WRITES` | `false` | `true` | Master switch for the write tools. When `false`, no app can write, whatever else is set. |
-| `WRITE_CLIENTS` | empty | `https://<client-domain>/<metadata-path>` | Comma-separated client IDs (exact match) that may be **offered** write access. They also need `ENABLE_WRITES=true`, and you must tick "allow writes" on the consent page. Checked on every request, so removing an app makes it read-only immediately. |
+| `ENABLE_WRITES` | `false` | `true` | Master switch (kill switch) for the write tools. When `false`, no connection can write, whatever has been approved. Checked on every request. |
+| `WRITE_CLIENTS` | empty | `https://<client-domain>/<metadata-path>` | **Optional ceiling.** Comma-separated client IDs (exact match). When set, only these apps can ever be approved for writes, and any other app loses write at once. When empty, any allowed app *can be approved*, but every connection still starts read-only and needs its own approval. Changed in v0.2.0: it used to be required. |
+| `ENABLE_MCP_ADMIN` | `false` | `true` | Turns on the admin tools (`list_grants`, `approve_write`, `revoke_grant`, `grant_admin`, `revoke_admin`) for admin connections, and the one-time code shown after sign-in. When `false`, manage everything on `/admin`. Read [the warning in the README](../README.md#admin-tools-read-this-first) before turning it on. |
+| `BOOTSTRAP_ADMIN_CLIENTS` | empty | `https://<cli-domain>/<metadata-path>` | Comma-separated client IDs (exact match) whose connections are admins. Use one app that asks you before each tool call (for example a command-line coding agent). Every connection of that app is an admin, including one someone tricked you into approving, so keep it to one app and check `/admin` now and then. Only used when `ENABLE_MCP_ADMIN=true`. |
 | `ENABLE_DCR` | `false` | `true` | Turns on dynamic client registration (in the library: setting `clientRegistrationEndpoint`; with it off, `/oauth/register` does not exist). Leave it off unless an app you need doesn't support Client ID Metadata Documents. With it on, anyone can register an app, app names are self-chosen (shown as unverified in commit trailers), and sign-in spam can use up the daily KV write limit. |
 
 ## Always blocked
@@ -42,6 +44,27 @@ Fixed, not configurable:
 
 Every write: at most 256 KB (reads: at most 1 MB per note), refused if it looks like a credential, and committed with a server-written message and trailers (`Written-by`, `Client-Id`, `Grant-User`, `Tool`). The app cannot set the commit message.
 
+## Permissions
+
+Each connection (one app on one device or account, one OAuth grant) has its own rights:
+
+| Right | How a connection gets it | How it loses it |
+|---|---|---|
+| Read | Signing in (consent page + GitHub sign-in) | Revoke the connection; remove the app's domain; remove your user ID |
+| Write | An admin AI approves its pending request with the one-time code you saw after signing in, or you click **Allow writes** on `/admin`. Also needs `ENABLE_WRITES=true` and, if set, `WRITE_CLIENTS` | `/admin` **Remove writes**; revoke the connection; `ENABLE_WRITES=false`; a `WRITE_CLIENTS` ceiling without the app |
+| Admin | Its app is in `BOOTSTRAP_ADMIN_CLIENTS`, or an admin AI requested it with `grant_admin` and you confirmed on `/admin`, or **Make admin** on `/admin`. Needs `ENABLE_MCP_ADMIN=true` | `revoke_admin` (not for the last admin); `/admin` **Remove admin**; the `/admin` emergency switch (all admins at once); revoke the connection |
+
+Rules the server enforces (not configurable):
+
+- Admin tools are not listed for non-admins, and calling one gives the same error as an unknown tool.
+- `approve_write` works only on a connection that has a pending request, and only with its code. Codes are shown once, to you, after you sign in; they are stored only as a keyed hash, expire after 24 hours, work once, and five wrong tries void them. `list_grants` never shows them.
+- A connection can't approve writes for itself or for another connection of the same app, and can't make itself (or its own app) an admin. Use `/admin` for those.
+- `grant_admin` only creates a request; nothing changes until you confirm it on `/admin`.
+- `revoke_grant` and `revoke_admin` refuse to remove the last admin connection; `/admin` can.
+- Every change is first written to the audit log in your vault (`.mcp-audit/<YYYY-MM>.md`, one commit per change, never readable by AI). If that fails, an MCP change is refused. `/admin` actions still go ahead (so an emergency revoke works while GitHub is down) and say the log failed.
+- Re-signing in an app creates a **new**, read-only connection; the old one keeps its rights until you revoke it.
+- After a change, an app may need to reconnect or reload its tool list to see new tools. KV changes can take up to about a minute to reach every Cloudflare location.
+
 ## GitHub OAuth App callback URLs
 
 Register **both** of these as callback URLs on the OAuth App, with wildcard matching off:
@@ -53,7 +76,7 @@ Register **both** of these as callback URLs on the OAuth App, with wildcard matc
 
 ## Admin page
 
-`/admin` uses the same OAuth App and `ALLOWED_GITHUB_USER_IDS`; it needs no extra setting. Its sign-in is a signed cookie (1 hour) keyed from `GITHUB_CLIENT_SECRET`, so rotating that secret signs you out. It stores nothing in KV. Revoking a connection deletes that grant and its tokens from `OAUTH_KV`.
+`/admin` uses the same OAuth App and `ALLOWED_GITHUB_USER_IDS`; it needs no extra setting. Its sign-in is a signed cookie (1 hour) keyed from `GITHUB_CLIENT_SECRET`, so rotating that secret signs you out (and voids any pairing codes not yet used). Every action is a POST with a per-session CSRF token and a same-origin check. It shows each connection's write and admin status, admin promotions waiting for you, the audit log, and recent writes. It can allow or remove writes, confirm or decline an admin promotion, make or remove an admin, revoke a connection, and turn MCP admin off for everyone (emergency switch). Permission state lives in `OAUTH_KV` under `perm:` keys; revoking a connection deletes its grant, tokens and `perm:` record.
 
 ## `wrangler.jsonc`
 
@@ -72,7 +95,8 @@ Committed with placeholders only:
 | Workers requests (Free) | 100,000 per day, reset 00:00 UTC | Server pauses until reset; no charge |
 | Workers CPU time (Free) | 10 ms per request | Tools are designed to stay under it; large notes or very large vaults may not (measured at implementation) |
 | Workers outbound requests | 50 per request | Each tool makes 1 to 3 GitHub calls |
-| KV writes (Free) | 1,000 per day | Used only by sign-in and token refresh. Keeping DCR off and the app domain allowlist short protects it; repeated sign-in attempts can still use it up (availability only, no data exposed) |
+| KV writes / deletes / lists (Free) | 1,000 each per day | Writes: sign-in (about 8 with a pending write request), token refresh (2), each permission change (1), each wrong pairing code (1). Lists: `list_grants`, each permission change and each `/admin` view (1–2 each). Keeping DCR off and the app domain allowlist short protects it; repeated sign-in attempts can still use it up (availability only, no data exposed) |
+| KV reads (Free) | 100,000 per day | Each MCP request reads 2 keys (3 for an admin connection) |
 | GitHub API | 5,000 requests per hour; at most 80 writes per minute and 500 per hour (GitHub's secondary limits, which may change) | Far above personal use; a runaway AI loop is stopped by GitHub's write limit |
 | GitHub code search | 10 searches per minute, default branch, files under 384 KB | `search_notes` returns a clear error when the limit is hit; newly written notes may take a while to become searchable |
 | GitHub Actions (private repos) | Monthly included usage on GitHub Free | `secret-scan` runs on every push, including the server's writes. Very frequent auto-commits use more of it |

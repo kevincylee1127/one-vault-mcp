@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { canOfferWrite, canWrite, checkClient, type GrantProps } from "../src/auth/policy";
+import { checkClient, type GrantProps } from "../src/auth/policy";
+import { isEffectiveWriter, type ConnectionRecord } from "../src/perm/store";
 import { ToolError } from "../src/errors";
 import { GitHubStorage, gitBlobSha, utf8ToBase64 } from "../src/github/storage";
 import { TEST_CLIENT, testConfig } from "./helpers";
@@ -9,7 +10,22 @@ const props = (o: Partial<GrantProps> = {}): GrantProps => ({
   clientId: TEST_CLIENT,
   clientName: "Example App",
   nameVerified: true,
+  connectionId: "c_AAAAAAAAAAAAAAAA",
+  ...o,
+});
+
+const rec = (o: Partial<ConnectionRecord> = {}): ConnectionRecord => ({
+  v: 1,
+  connectionId: "c_AAAAAAAAAAAAAAAA",
+  userId: "1001",
+  clientId: TEST_CLIENT,
+  clientName: "Example App",
+  nameVerified: true,
+  createdAt: 0,
+  updatedAt: 0,
   write: true,
+  admin: false,
+  adminRevoked: false,
   ...o,
 });
 
@@ -37,20 +53,19 @@ describe("client allowlist", () => {
   });
 });
 
-describe("write grant: three conditions, checked every call", () => {
-  const auth = { clientId: TEST_CLIENT, scope: ["vault:read", "vault:write"] };
-  it("needs ENABLE_WRITES, WRITE_CLIENTS, ticked box and scope", () => {
-    expect(canWrite(testConfig(), auth, props())).toBe(true);
-    expect(canWrite(testConfig({ ENABLE_WRITES: "false" }), auth, props())).toBe(false);
-    expect(canWrite(testConfig({ WRITE_CLIENTS: "" }), auth, props())).toBe(false);
-    expect(canWrite(testConfig(), auth, props({ write: false }))).toBe(false);
-    expect(canWrite(testConfig(), { ...auth, scope: ["vault:read"] }, props())).toBe(false);
-    expect(canWrite(testConfig(), { ...auth, clientId: "https://app.example/other.json" }, props())).toBe(false);
-  });
-  it("offers the checkbox only to WRITE_CLIENTS when writes are on", () => {
-    expect(canOfferWrite(TEST_CLIENT, testConfig())).toBe(true);
-    expect(canOfferWrite("https://app.example/other.json", testConfig())).toBe(false);
-    expect(canOfferWrite(TEST_CLIENT, testConfig({ ENABLE_WRITES: "false" }))).toBe(false);
+describe("write permission (v28): kill switch + optional ceiling + per-connection approval, checked every call", () => {
+  const auth = { clientId: TEST_CLIENT };
+  it("needs ENABLE_WRITES, an approved record for this very connection, and the ceiling", () => {
+    expect(isEffectiveWriter(testConfig(), auth, props(), rec())).toBe(true);
+    expect(isEffectiveWriter(testConfig({ ENABLE_WRITES: "false" }), auth, props(), rec())).toBe(false);
+    expect(isEffectiveWriter(testConfig({ WRITE_CLIENTS: "https://app.example/other.json" }), auth, props(), rec())).toBe(false);
+    expect(isEffectiveWriter(testConfig({ WRITE_CLIENTS: "" }), auth, props(), rec())).toBe(true);
+    expect(isEffectiveWriter(testConfig(), auth, props(), rec({ write: false }))).toBe(false);
+    expect(isEffectiveWriter(testConfig(), auth, props(), null)).toBe(false);
+    expect(isEffectiveWriter(testConfig(), auth, props(), rec({ connectionId: "c_BBBBBBBBBBBBBBBB" }))).toBe(false);
+    expect(isEffectiveWriter(testConfig(), auth, props(), rec({ userId: "2002" }))).toBe(false);
+    expect(isEffectiveWriter(testConfig(), { clientId: "https://app.example/other.json" }, props(), rec())).toBe(false);
+    expect(isEffectiveWriter(testConfig({ ALLOWED_CLIENT_DOMAINS: "x.example" }), auth, props(), rec())).toBe(false);
   });
   it("treats an empty user allowlist as nobody", () => {
     expect(testConfig({ ALLOWED_GITHUB_USER_IDS: "" }).allowedUserIds.size).toBe(0);

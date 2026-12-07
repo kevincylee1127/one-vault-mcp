@@ -1,7 +1,9 @@
-import type { GrantSummary, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { loadConfig, type Config, type Env } from "../config";
 import { githubAuthorizeUrl, githubUserIdFromCode, GitHubLoginError, randomToken } from "../auth/github-login";
-import { checkClient } from "../auth/policy";
+import { readAudit } from "../perm/audit";
+import { listConnections, pageAction, pageRevokeGrant, pageSetMcpAdmin, type PageAction, type PermDeps } from "../perm/grants";
+import { CONNECTION_ID_RE, getSettings } from "../perm/store";
 import { GitHubStorage, type VaultStorage } from "../github/storage";
 import { errorPage, escapeHtml, htmlResponse, securityHeaders } from "../html";
 import { consoleLogger, type Logger } from "../log";
@@ -32,6 +34,7 @@ import {
 export const ADMIN_CALLBACK_PATH = "/admin/callback";
 const RECENT_COMMITS = 50;
 const GRANT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const PAGE_ACTIONS = new Set<PageAction>(["allow_write", "remove_write", "confirm_admin", "decline_admin", "make_admin", "revoke_admin", "restore_admin"]);
 
 export interface AdminDeps {
   log?: Logger;
@@ -133,14 +136,28 @@ export async function handleAdmin(request: Request, env: Env, deps: AdminDeps = 
     if (!(await checkCsrf(cfg.githubClientSecret, session, String(form.get("csrf") ?? "")))) {
       return errorPage("Refused", "Invalid or missing form token. Reload /admin and try again.", 403);
     }
+    const perm = await permDeps(env, cfg, deps, log);
     if (path === "/admin/revoke") {
       const grantId = String(form.get("grant_id") ?? "");
       if (!GRANT_ID_RE.test(grantId)) return errorPage("Bad request", "Invalid grant ID.", 400);
-      const oauth = env.OAUTH_PROVIDER as OAuthHelpers;
-      // Scoped to the signed-in user's own grants (key grant:{userId}:{grantId}).
-      await oauth.revokeGrant(grantId, session.userId);
-      log({ event: "grant_revoked", user: session.userId, result: "ok" });
-      return redirect("/admin?revoked=1");
+      const r = await pageRevokeGrant(perm, session.userId, grantId);
+      return redirect(`/admin?revoked=1${r.auditOk ? "" : "&audit=failed"}`);
+    }
+    if (path === "/admin/perm") {
+      const action = String(form.get("action") ?? "") as PageAction;
+      const connectionId = String(form.get("connection_id") ?? "");
+      if (!PAGE_ACTIONS.has(action) || !CONNECTION_ID_RE.test(connectionId)) return errorPage("Bad request", "Invalid action.", 400);
+      const r = await pageAction(perm, session.userId, action, connectionId);
+      const q = new URLSearchParams({ msg: r.message });
+      if (!r.auditOk) q.set("audit", "failed");
+      return redirect(`/admin?${q}`);
+    }
+    if (path === "/admin/mcp-admin") {
+      const disabled = String(form.get("disabled") ?? "") === "1";
+      const r = await pageSetMcpAdmin(perm, session.userId, disabled);
+      const q = new URLSearchParams({ msg: r.message });
+      if (!r.auditOk) q.set("audit", "failed");
+      return redirect(`/admin?${q}`);
     }
     if (path === "/admin/logout") {
       const headers = new Headers();
@@ -162,36 +179,68 @@ export async function handleAdmin(request: Request, env: Env, deps: AdminDeps = 
   return dashboard(request, env, cfg, session, deps);
 }
 
-async function dashboard(request: Request, env: Env, cfg: Config, session: AdminSession, deps: AdminDeps): Promise<Response> {
-  const oauth = env.OAUTH_PROVIDER as OAuthHelpers;
-  const csrf = await csrfToken(cfg.githubClientSecret, session);
-  const grants: GrantSummary[] = [];
-  let cursor: string | undefined;
-  for (let i = 0; i < 5; i++) {
-    const page = await oauth.listUserGrants(session.userId, { limit: 100, ...(cursor ? { cursor } : {}) });
-    grants.push(...page.items);
-    cursor = page.cursor;
-    if (!cursor) break;
-  }
-  grants.sort((a, b) => b.createdAt - a.createdAt);
+async function permDeps(env: Env, cfg: Config, deps: AdminDeps, log: Logger): Promise<PermDeps> {
+  return {
+    oauth: env.OAUTH_PROVIDER as OAuthHelpers,
+    kv: env.OAUTH_KV,
+    cfg,
+    settings: await getSettings(env.OAUTH_KV),
+    storage: storageFor(cfg, deps),
+    log,
+    ...(deps.now ? { now: deps.now } : {}),
+  };
+}
 
-  const grantRows = grants
-    .map((g) => {
-      const md = (g.metadata ?? {}) as { clientName?: string; nameVerified?: boolean; write?: boolean };
-      const name = sanitizeOneLine(md.clientName ?? "", 64) || "(unnamed app)";
-      const tickedWrite = md.write === true && g.scope.includes("vault:write");
-      const effective = tickedWrite && cfg.enableWrites && cfg.writeClients.has(g.clientId);
-      const allowed = checkClient(g.clientId, cfg).allowed;
-      const writeCell = !tickedWrite ? "No" : effective ? "<strong>Yes</strong>" : "Ticked, but currently off (ENABLE_WRITES / WRITE_CLIENTS)";
-      return `<tr><td>${escapeHtml(name)}${md.nameVerified ? "" : " <span class=muted>(unverified name)</span>"}<br><span class="muted">${escapeHtml(g.clientId)}</span>${allowed ? "" : "<br><strong>Blocked: not in ALLOWED_CLIENT_DOMAINS</strong>"}</td>
-<td>${escapeHtml(new Date(g.createdAt * 1000).toISOString().replace("T", " ").slice(0, 16))} UTC</td><td>${writeCell}</td>
-<td><form method="post" action="/admin/revoke"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="grant_id" value="${escapeHtml(g.id)}"><button type="submit">Revoke</button></form></td></tr>`;
+function storageFor(cfg: Config, deps: AdminDeps): VaultStorage {
+  return (deps.storage ?? ((c: Config) => new GitHubStorage(c.githubToken, c.vaultRepo)))(cfg);
+}
+
+const utc = (ms: number) => `${new Date(ms).toISOString().replace("T", " ").slice(0, 16)} UTC`;
+
+async function dashboard(request: Request, env: Env, cfg: Config, session: AdminSession, deps: AdminDeps): Promise<Response> {
+  const csrf = await csrfToken(cfg.githubClientSecret, session);
+  const perm = await permDeps(env, cfg, deps, deps.log ?? consoleLogger);
+  const conns = await listConnections(perm, session.userId);
+  const hidden = `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`;
+  const btn = (action: PageAction, id: string, label: string) =>
+    `<form method="post" action="/admin/perm" style="display:inline">${hidden}<input type="hidden" name="action" value="${action}"><input type="hidden" name="connection_id" value="${escapeHtml(id)}"><button type="submit">${escapeHtml(label)}</button></form>`;
+
+  const promotions = conns.filter((c) => c.pendingAdmin && c.connectionId);
+  const promoHtml = promotions.length
+    ? `<h2>Admin promotions waiting for you</h2><p class="warn">An admin AI asked to make these connections admins. Confirm only if <strong>you</strong> asked it to.</p><table><tr><th>App</th><th>Requested by</th><th>Expires</th><th></th></tr>${promotions
+        .map((c) => {
+          const by = conns.find((x) => x.connectionId === c.pendingAdmin!.requestedBy);
+          return `<tr><td>${escapeHtml(c.clientName)}${c.nameVerified ? "" : " <span class=muted>(unverified name)</span>"}<br><span class="muted">${escapeHtml(c.clientId)} · ${escapeHtml(c.connectionId)}</span></td><td>${escapeHtml(by?.clientName ?? "(connection gone)")}<br><span class="muted">${escapeHtml(c.pendingAdmin!.requestedBy)}</span></td><td>${utc(c.pendingAdmin!.expiresAt)}</td><td>${btn("confirm_admin", c.connectionId!, "Confirm admin")} ${btn("decline_admin", c.connectionId!, "Decline")}</td></tr>`;
+        })
+        .join("")}</table>`
+    : "";
+
+  const grantRows = conns
+    .map((c) => {
+      const id = c.connectionId;
+      const writeCell = c.canWrite
+        ? "<strong>Yes</strong>"
+        : c.writeApproved
+          ? "Approved, but currently off (ENABLE_WRITES / WRITE_CLIENTS / domain)"
+          : c.pendingWrite
+            ? `No (write request pending until ${utc(c.pendingWrite.expiresAt)})`
+            : "No";
+      const adminCell = c.isAdmin ? `<strong>Admin</strong> <span class="muted">(${c.adminSource === "bootstrap" ? "BOOTSTRAP_ADMIN_CLIENTS" : "granted on /admin"})</span>` : c.record?.adminRevoked ? "Removed" : "—";
+      const actions = id
+        ? [
+            c.writeApproved ? btn("remove_write", id, "Remove writes") : btn("allow_write", id, "Allow writes"),
+            c.adminSource !== null ? btn("revoke_admin", id, "Remove admin") : c.record?.adminRevoked ? btn("restore_admin", id, "Restore admin") : btn("make_admin", id, "Make admin"),
+          ].join(" ")
+        : `<span class="muted">Made before v0.2 permissions: revoke and reconnect.</span>`;
+      return `<tr><td>${escapeHtml(c.clientName)}${c.nameVerified ? "" : " <span class=muted>(unverified name)</span>"}<br><span class="muted">${escapeHtml(c.clientId)}${id ? ` · ${escapeHtml(id)}` : ""}</span>${c.clientAllowed ? "" : "<br><strong>Blocked: not in ALLOWED_CLIENT_DOMAINS</strong>"}</td>
+<td>${utc(c.createdAt * 1000)}</td><td>${writeCell}</td><td>${adminCell}</td>
+<td>${actions}<form method="post" action="/admin/revoke" style="display:inline">${hidden}<input type="hidden" name="grant_id" value="${escapeHtml(c.grantId)}"><button type="submit">Revoke</button></form></td></tr>`;
     })
     .join("");
 
+  const storage = storageFor(cfg, deps);
   let writesHtml: string;
   try {
-    const storage = (deps.storage ?? ((c: Config) => new GitHubStorage(c.githubToken, c.vaultRepo)))(cfg);
     const commits = await storage.listCommits(RECENT_COMMITS);
     const rows = commits
       .map((c) => ({ c, t: parseTrailers(c.message) }))
@@ -208,15 +257,43 @@ async function dashboard(request: Request, env: Env, cfg: Config, session: Admin
     writesHtml = `<p class="muted">Could not load recent commits from GitHub.</p>`;
   }
 
-  const revoked = new URL(request.url).searchParams.get("revoked") === "1" ? `<p class="warn">Grant revoked. That connection must sign in again.</p>` : "";
-  const body = `<h1>Vault server admin</h1>${revoked}
-<p class="muted">Writes are ${cfg.enableWrites ? "<strong>enabled</strong>" : "disabled"} on this server. Signed in as GitHub user ID ${escapeHtml(session.userId)}.</p>
+  let auditHtml: string;
+  try {
+    const entries = await readAudit(storage, new Date((deps.now ?? Date.now)()));
+    auditHtml = entries.length
+      ? `<table><tr><th>Time (UTC)</th><th>Change</th><th>Details</th></tr>${entries.map((e) => `<tr><td>${escapeHtml(e.time)}</td><td>${escapeHtml(e.action)}</td><td class="muted">${escapeHtml(e.rest)}</td></tr>`).join("")}</table>`
+      : `<p class="muted">No permission changes recorded this month or last month.</p>`;
+  } catch {
+    auditHtml = `<p class="muted">Could not load the audit log from GitHub.</p>`;
+  }
+
+  const q = new URL(request.url).searchParams;
+  const flash = [
+    q.get("revoked") === "1" ? `<p class="warn">Grant revoked. That connection must sign in again.</p>` : "",
+    q.get("msg") ? `<p class="warn">${escapeHtml(q.get("msg"))}</p>` : "",
+    q.get("audit") === "failed" ? `<p class="danger">The change was made, but it could not be written to the audit log in the vault (GitHub error or read-only token).</p>` : "",
+  ].join("");
+  const adminState = !cfg.enableMcpAdmin
+    ? "MCP admin tools are <strong>off</strong> (ENABLE_MCP_ADMIN is not true)."
+    : perm.settings.mcpAdminDisabled
+      ? "MCP admin tools are <strong>switched off by the emergency switch</strong> below."
+      : "MCP admin tools are <strong>on</strong>.";
+  const emergency = cfg.enableMcpAdmin
+    ? `<h2>Emergency</h2><p>If an admin AI may be compromised, turn MCP admin off for every connection right away, then revoke its connection above.</p>
+<form method="post" action="/admin/mcp-admin">${hidden}<input type="hidden" name="disabled" value="${perm.settings.mcpAdminDisabled ? "0" : "1"}"><button type="submit">${perm.settings.mcpAdminDisabled ? "Turn MCP admin back on" : "Turn MCP admin OFF for everyone"}</button></form>`
+    : "";
+  const body = `<h1>Vault server admin</h1>${flash}
+<p class="muted">Writes are ${cfg.enableWrites ? "<strong>enabled</strong>" : "disabled"} on this server. ${adminState} Signed in as GitHub user ID ${escapeHtml(session.userId)}.</p>
+${promoHtml}
 <h2>Connected apps</h2>
-${grants.length ? `<table><tr><th>App</th><th>Connected</th><th>Can write</th><th></th></tr>${grantRows}</table>` : `<p class="muted">No connected apps.</p>`}
-<p class="muted">Revoking removes one connection. To cut off every connection of an app, remove its domain from ALLOWED_CLIENT_DOMAINS.</p>
+${conns.length ? `<table><tr><th>App</th><th>Connected</th><th>Can write</th><th>Admin</th><th></th></tr>${grantRows}</table>` : `<p class="muted">No connected apps.</p>`}
+<p class="muted">Each row is one connection (one device or account of an app). Revoking removes one connection. To cut off every connection of an app, remove its domain from ALLOWED_CLIENT_DOMAINS. Changes can take up to a minute to reach every Cloudflare location.</p>
+${emergency}
+<h2>Permission changes (audit log)</h2>
+${auditHtml}
 <h2>Recent writes</h2>
 ${writesHtml}
-<p class="muted">Trailers can be forged by anyone with write access to the repo (you, or a leaked token).</p>
-<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Sign out</button></form>`;
+<p class="muted">Trailers and the audit log can be forged by anyone with write access to the repo (you, or a leaked token).</p>
+<form method="post" action="/admin/logout">${hidden}<button type="submit">Sign out</button></form>`;
   return htmlResponse("Admin", body, 200, securityHeaders(["'self'"]));
 }

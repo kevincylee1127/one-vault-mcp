@@ -5,7 +5,7 @@
  */
 
 export const PROJECT_SLUG = "one-vault-mcp";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.2.0";
 
 /** Folders the AI may read when VAULT_ALLOWED_PREFIXES is unset (design §4.1, v26). */
 export const DEFAULT_READ_PREFIXES = ["skills/", "notes/", "inbox/"] as const;
@@ -25,6 +25,10 @@ export interface Env {
   ENABLE_WRITES?: string;
   WRITE_CLIENTS?: string;
   ENABLE_DCR?: string;
+  /** "true" turns on the MCP admin tools (design 附錄 C). Default off. */
+  ENABLE_MCP_ADMIN?: string;
+  /** Exact CIMD client_ids whose connections hold the admin role (design 附錄 C.3). Default empty. */
+  BOOTSTRAP_ADMIN_CLIENTS?: string;
   /** Injected by OAuthProvider for the default handler. */
   OAUTH_PROVIDER?: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
 }
@@ -38,8 +42,15 @@ export interface Config {
   allowedClientDomains: Set<string>;
   readPrefixes: string[];
   enableWrites: boolean;
+  /**
+   * Optional ceiling (design 附錄 C.4): when non-empty, only these exact
+   * client_ids can ever be approved for writes. Empty = no ceiling; each
+   * connection still needs its own approval.
+   */
   writeClients: Set<string>;
   enableDcr: boolean;
+  enableMcpAdmin: boolean;
+  bootstrapAdminClients: Set<string>;
 }
 
 function list(value: string | undefined): string[] {
@@ -72,6 +83,8 @@ export function loadConfig(env: Env): Config {
     enableWrites: bool(env.ENABLE_WRITES),
     writeClients: new Set(list(env.WRITE_CLIENTS)),
     enableDcr: bool(env.ENABLE_DCR),
+    enableMcpAdmin: bool(env.ENABLE_MCP_ADMIN),
+    bootstrapAdminClients: new Set(list(env.BOOTSTRAP_ADMIN_CLIENTS)),
   };
 }
 

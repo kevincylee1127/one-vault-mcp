@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { SERVER_VERSION } from "./config";
+import { registerAdminTools, type AdminToolContext } from "./perm/tools";
 import { ToolError } from "./errors";
 import {
   beginEdit,
@@ -34,7 +35,7 @@ function fail(error: unknown) {
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: "internal_error", message: "Unexpected server error." }) }] };
 }
 
-async function run(fn: () => Promise<Json>) {
+export async function run(fn: () => Promise<Json>) {
   try {
     return ok(await fn());
   } catch (error) {
@@ -47,7 +48,7 @@ async function run(fn: () => Promise<Json>) {
  * when this connection may write right now (design A.2: read-only grants do
  * not even see them); each write tool re-checks on call.
  */
-export function buildMcpServer(ctx: ToolContext): McpServer {
+export function buildMcpServer(ctx: ToolContext, admin: AdminToolContext | null = null): McpServer {
   const server = new McpServer({ name: "one-vault-mcp", version: SERVER_VERSION });
   const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
@@ -137,6 +138,11 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       async ({ path, content, sha }) => run(() => commitEdit(ctx, path, content, sha)),
     );
   }
+
+  // Admin tools exist only for a connection that is an admin right now
+  // (design 附錄 C.2). For everyone else they are not in tools/list, and a
+  // call gets the same "unknown tool" error as any made-up name.
+  if (admin) registerAdminTools(server, admin, run);
 
   return server;
 }
