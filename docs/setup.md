@@ -278,7 +278,7 @@ Cursor does **not** use Client ID Metadata Documents (as of 2026-12-07 its docs 
 
 ### Other clients
 
-Any client that supports **remote MCP over Streamable HTTP with OAuth and Client ID Metadata Documents** should work: give it your `/mcp` URL. Clients that run in their company's cloud need a public HTTPS URL, which `workers.dev` provides.
+Any client that supports **remote MCP over Streamable HTTP with OAuth and Client ID Metadata Documents** should work: give it your `/mcp` URL. Its client ID URL must answer `200` directly: the server does not follow redirects when it fetches the document, so an app whose client ID URL redirects is refused. Clients that run in their company's cloud need a public HTTPS URL, which `workers.dev` provides.
 
 An important app that only supports dynamic client registration? You can set `ENABLE_DCR=true` for it. Read the warning in [configuration.md](configuration.md#optional) first.
 
