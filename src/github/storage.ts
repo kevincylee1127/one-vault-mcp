@@ -100,7 +100,9 @@ export class GitHubStorage implements VaultStorage {
   constructor(
     private readonly token: string,
     private readonly repo: string,
-    private readonly fetcher: typeof fetch = fetch,
+    // Wrap the global: workerd throws "Illegal invocation" when fetch is
+    // called as a method of another object (this.fetcher(...)).
+    private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
   ) {
     if (!token || !repo) throw new ToolError("not_configured", "The server is missing GITHUB_TOKEN or VAULT_REPO.");
   }
