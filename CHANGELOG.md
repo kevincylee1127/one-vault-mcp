@@ -4,6 +4,18 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 ## Unreleased
 
+### Docs
+
+- New [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md): set up step by step with an AI assistant. Starter prompt, 13 checkpoints with commands, checks and common fixes, based on the 2026-12-09 live deploy.
+- README: "Set it up with an AI assistant" section; states the project is pre-1.0 and read-only by default.
+- `docs/setup.md`: points to the new guide; Node.js 22 or newer; Cloudflare dashboard path for secrets; `/admin` check; new troubleshooting rows (search, `/admin` 500, first-call CPU, stale `.wrangler/state`); Claude Code marked verified on a deployed Worker (read-only).
+- `docs/configuration.md`: checked against `workers-oauth-provider` 1.4.1 (was 1.4.0); new [Search](docs/configuration.md#search) section with the content-scan limits.
+
+### Fixes found by the 2026-12-09 live test
+
+- The GitHub client no longer crashes on a real Worker ("Illegal invocation" when calling the global `fetch` unbound). Every tool failed before this fix.
+- `search_notes` now reads note contents itself, because GitHub's code search often returns nothing for private repos. It scans up to 300 files, 100 KB per file, 1 MB in total. Beyond that it falls back to GitHub code search for the rest and returns `partial: true`.
+
 ### Dependencies
 
 - `@cloudflare/workers-oauth-provider` pinned to 1.4.1. Client ID Metadata Documents and `jwks_uri` are now fetched without following redirects: an app whose client ID URL answers with a 3xx redirect is refused. Each allowed app's client ID URL must answer 200 directly.

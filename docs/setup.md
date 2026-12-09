@@ -1,6 +1,6 @@
 # Setup guide
 
-> **v0.2.0 (2026-12-06).** Built and tested locally; not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<project-name>`, `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
+> **v0.2.0, pre-1.0.** Read-only by default. Deployed and tested read-only with Claude Code on Cloudflare Workers Free on 2026-12-09. Writes, the admin AI and other clients are not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<project-name>`, `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
 
 This guide takes you from zero to every AI app reading your own private vault, and, if you want, one or more apps writing to it. Each step says **what** to do, **why**, and **how to check** it worked.
 
@@ -21,41 +21,21 @@ Contents
 
 ## Set up with an AI coding agent (optional)
 
-You can ask an AI coding agent that runs commands on your computer (for example Claude Code) to do most of this guide for you. A chat-only AI app can explain the steps but can't run them.
+Want an AI assistant (for example Claude Code or ChatGPT) to walk you through this guide? Use **[ai-assisted-setup.md](ai-assisted-setup.md)**. It has a starter prompt to copy, and the same steps as small checkpoints, each with a check and common fixes.
 
-**What the agent can do:** clone and install the code, create the KV namespace and fill in `wrangler.jsonc`, deploy, install the secret-scanning hook, run the history scan, run the checks in [step 4](#4-check-it-works), and add the server to Claude Code.
+The short version:
 
-**What only you can do:**
-
-- Create accounts and turn on two-factor authentication.
-- Create the fine-grained token ([step 2](#2-create-the-github-token)) and the OAuth App ([step 3.3](#33-create-a-github-oauth-app-for-signing-in)). GitHub only offers these on its website.
-- Approve sign-ins in your browser (`wrangler login`, this server's consent page, the GitHub OAuth screen). **Never let an agent approve a consent page for you**, never let an agent read you a pairing code it found anywhere, and decide yourself which connections may write.
-- Add the server in apps like claude.ai or ChatGPT, in their own settings.
-- **Type every secret yourself.** When `wrangler secret put` asks for a value, type or paste it into the prompt in your own terminal. Never paste a token, client secret or key into an AI chat: everything you send to an AI goes to its company and may be kept in its history.
-
-**Prompt you can copy:**
-
-```text
-Help me set up <project-name> by following docs/setup.md step by step.
-Rules:
-- Explain each step before you run it, and wait for my OK before deploying.
-- Never ask me to paste a token, client secret or key into this chat.
-  When a secret is needed, tell me the exact `npx wrangler secret put` command
-  and let me run it and type the value myself.
-- Don't commit or push anything without asking me first.
-- Don't turn on writes (ENABLE_WRITES) unless I ask.
-- Before finishing, run every check in step 4 and show me the results.
-```
-
-**Keep real secrets out of reach:** the agent can read files on your computer. Put only test values in `.dev.vars`; set production secrets with `wrangler secret put` only.
-
-**After the agent is done:** go through the [security checklist](#45-security-checklist) yourself. You are responsible for what runs under your accounts.
+- **The AI can:** explain each step, clone and install the code, create the KV namespace and fill in `wrangler.jsonc`, deploy (after asking you), run the checks in [step 4](#4-check-it-works), and add the server to Claude Code.
+- **Only you can:** create accounts and turn on two-factor authentication; create the fine-grained token ([step 2](#2-create-the-github-token)) and the OAuth App ([step 3.3](#33-create-a-github-oauth-app-for-signing-in)); approve sign-ins in your browser; add the server in apps like claude.ai or ChatGPT; decide which connections may write.
+- **Type every secret yourself.** When `wrangler secret put` asks for a value, type or paste it in your own terminal, or set it in the Cloudflare dashboard. Never paste a token, client secret or key into an AI chat.
+- **Keep real secrets out of reach:** the agent can read files on your computer. Put only test values in `.dev.vars`; set production secrets with `wrangler secret put` only.
+- **After the agent is done:** go through the [security checklist](#45-security-checklist) yourself. You are responsible for what runs under your accounts.
 
 ## 0. What you need
 
 - A GitHub account with **two-factor authentication on**.
 - A Cloudflare account. The **Free** plan is enough.
-- Node.js LTS and Git on your computer.
+- Node.js 22 or newer, and Git, on your computer.
 - Python (for `pre-commit`) and `gitleaks`, for secret scanning ([vault guide](vault-guide.md#protect-your-secrets)).
 - Optional: Obsidian.
 
@@ -110,7 +90,7 @@ The server stores OAuth sign-in grants in Workers KV. It never stores note conte
 npx wrangler kv namespace create OAUTH_KV
 ```
 
-Paste the printed `id` into `wrangler.jsonc` where it says `<your-OAUTH_KV-namespace-id>`. That ID is not a secret. Leave the `compatibility_flags` (`global_fetch_strictly_public`, `nodejs_compat`) as they are; sign-in and the MCP handler need them.
+Paste the printed `id` into `wrangler.jsonc` where it says `<your-OAUTH_KV-namespace-id>`. That ID is not a secret. Leave the `compatibility_flags` (`global_fetch_strictly_public`, `nodejs_compat`) as they are; sign-in and the MCP handler need them. The ID is yours: don't push this change to a public repo.
 
 ### 3.3 Create a GitHub OAuth App (for signing in)
 
@@ -127,7 +107,7 @@ For local development, create a **second** OAuth App with `http://localhost:8788
 
 ### 3.4 Set the secrets
 
-Each command prompts you to paste a value. Values are stored encrypted by Cloudflare and never appear in your code.
+Each command prompts you to paste a value. Run them in your own terminal, not through an AI chat. Values are stored encrypted by Cloudflare and never appear in your code. You can also add them in the Cloudflare dashboard: **Workers & Pages** → your Worker → **Settings** → **Variables and Secrets** → **Add** → type **Secret**. A changed secret applies on the next request; no redeploy needed.
 
 ```bash
 npx wrangler secret put GITHUB_TOKEN             # token from step 2
@@ -158,6 +138,8 @@ Note the URL it prints. Your MCP endpoint is:
 https://<worker>.<subdomain>.workers.dev/mcp
 ```
 
+You can deploy once before setting the secrets, to learn the URL for the OAuth App. Until `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are set, `/admin` answers `500`; `/mcp` answers `401` either way.
+
 ## 4. Check it works
 
 ### 4.1 Sign in and call the tools
@@ -169,7 +151,7 @@ npx @modelcontextprotocol/inspector
 1. Transport: **Streamable HTTP**. URL: your `/mcp` endpoint.
 2. Connect. A browser window opens with this server's **consent page**: check the app name, its domain and where access will be sent, then approve. GitHub sign-in follows. (If the inspector's domain is refused, add it to `ALLOWED_CLIENT_DOMAINS` while testing, and remove it afterwards.)
 3. Call `list_skills`. You should see your skills.
-4. Call `get_skill` with one of the names, `read_note` with a note path (the result includes a `sha`), and `search_notes` with a word you know is in a note.
+4. Call `get_skill` with one of the names, `read_note` with a note path (the result includes a `sha`), and `search_notes` with a word you know is in a note. With the template's example notes, `search_notes` for `fake` should find `notes/example-note.md` with `partial: false`.
 5. The write tools (`inbox_append`, `begin_edit`, `commit_edit`) must **not** be listed, since writes are off.
 
 ### 4.2 Check that strangers are refused
@@ -179,6 +161,8 @@ curl -i https://<worker>.<subdomain>.workers.dev/mcp
 ```
 
 You should get `401 Unauthorized`. Anything else: stop and check [troubleshooting](#9-troubleshooting).
+
+Also open `https://<worker>.<subdomain>.workers.dev/admin`: it should answer `200` and offer GitHub sign-in.
 
 ### 4.3 Check the folder rules
 
@@ -234,7 +218,7 @@ Then run `/mcp` inside Claude Code (or `claude mcp login vault`) and sign in. Cl
 - Client ID (for `BOOTSTRAP_ADMIN_CLIENTS` / `WRITE_CLIENTS`): `https://claude.ai/oauth/claude-code-client-metadata`
 - Redirect: `http://localhost:<random port>/callback` (set `MCP_OAUTH_CALLBACK_PORT` to fix the port)
 
-*Last verified: 2026-12-07, Claude Code 2.1.337 against a local `wrangler dev` with a fake GitHub (sign-in, Connected page, token exchange, "Connected" status). Not yet verified against a deployed Worker.*
+*Last verified: 2026-12-09 against a deployed Worker on the Free plan, read-only (sign-in, consent page, all five read tools, `private/` refused, no write tools listed). Writes and admin tools not yet verified live.*
 
 ### claude.ai, Claude Desktop and mobile
 
@@ -434,7 +418,12 @@ If you think a token, key or sign-in was exposed, or an app wrote things it shou
 | Sign-in fails for everyone until the next day | The daily KV write limit was used up, possibly by repeated sign-in attempts. It resets at 00:00 UTC; existing connections keep working until their tokens need refreshing. |
 | `list_skills` says the index is missing | The `skills-index` workflow hasn't run or failed. Check **Actions** in your vault repo. |
 | A note can't be found | It's outside `VAULT_ALLOWED_PREFIXES`, it isn't `.md`, it's a symlink, or it hasn't been pushed yet. |
-| Changes don't show up | The server reads GitHub, not your computer. Commit and push (Obsidian Git: check its last sync). Search can lag behind reads for new notes. |
+| Changes don't show up | The server reads GitHub, not your computer. Commit and push (Obsidian Git: check its last sync). |
+| `search_notes` finds nothing, or says `partial: true` | The server reads up to 300 notes itself (100 KB each, 1 MB in total). The rest is searched with GitHub's code search, which often returns nothing for private repos. See [Search](configuration.md#search). |
+| `/admin` answers `500` | `GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` isn't set. |
+| Every tool says "Unexpected server error" | Check the Worker logs. Make sure you deployed the latest code (`git pull`, `npm ci`, `npx wrangler deploy`). |
+| First request after a deploy is slow or uses more CPU | Normal start-up. In the 2026-12-09 test the first call used 27 ms of CPU and still succeeded; later calls used 6–8 ms (Free limit: 10 ms). |
+| Local `wrangler dev` tests fail oddly | Stale local data in `.wrangler/state` (or `test/e2e/.wrangler/state`). Stop `wrangler dev`, delete that folder, start again. |
 | An app doesn't show write tools | `ENABLE_WRITES` isn't `true`; this connection hasn't been approved (check `/admin`; a reconnect is a new, read-only connection); `WRITE_CLIENTS` is set and doesn't include it; or the app hasn't reloaded its tool list since the approval. |
 | `approve_write` says "same app" or "your own connection" | By design: approve your admin app's own connections on `/admin`. |
 | `approve_write` says no pending request | The code expired (24 hours), was used, got five wrong tries, or the connection was revoked. Reconnect the app for a new code, or use `/admin`. |

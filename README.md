@@ -1,6 +1,6 @@
 # <project-name>
 
-> **Status (2026-12-06): v0.2.0 (permissions and admin role) implemented, not yet deployed or released.** The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
+> **Status: pre-1.0 (v0.2.0, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested read-only on a real Cloudflare Workers Free deployment with Claude Code on 2026-12-09; writes, the admin AI and other clients are not yet tested live. Expect changes before 1.0. The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
 
 One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
 
@@ -16,6 +16,16 @@ Cloudflare Worker           this project: sign-in, consent, folder rules, MCP to
    v
 Claude Code, claude.ai, ChatGPT, Cursor, ...
 ```
+
+## Set it up with an AI assistant
+
+New to this? You can set it up step by step with an AI assistant such as Claude Code or ChatGPT. Follow **[docs/ai-assisted-setup.md](docs/ai-assisted-setup.md)**. It has:
+
+- what you need first (free GitHub and Cloudflare accounts, Node.js 22 or newer)
+- a starter prompt to copy into your AI
+- small checkpoints, each with a command, a check, and common fixes
+
+The AI types and explains. You click the approve buttons and **type every secret yourself**. Never paste a token or key into an AI chat.
 
 ## Why
 
@@ -55,7 +65,7 @@ The admin tools change who can write to your vault. An AI that reads your notes 
 
 ## Quick start
 
-You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js LTS, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`.
+You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js 22 or newer, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`.
 
 1. **Prepare your vault.** No vault yet? Create one from [`<project-name>-vault-template`](https://github.com/<owner>/<project-name>-vault-template) ("Use this template", then choose **Private**). Already have one? Add `skills/`, `notes/` and the two workflows. Guide: [docs/vault-guide.md](docs/vault-guide.md).
 2. **Protect your secrets.** GitHub doesn't scan private repos for leaked keys on the Free plan, so turn on the scanner that comes with the template: `pre-commit install`, then a first full scan with `gitleaks git -v --redact`. Do this before connecting any AI. See [Protect your secrets](docs/vault-guide.md#protect-your-secrets).
@@ -86,7 +96,7 @@ Want an app to write? Read [Turn on writes](docs/setup.md#7-turn-on-writes-optio
 
 Full guide, with every variable, each client, maintenance, troubleshooting and uninstall: **[docs/setup.md](docs/setup.md)**.
 
-Prefer to let an AI coding agent do the typing? See [Set up with an AI coding agent](docs/setup.md#set-up-with-an-ai-coding-agent-optional). You still create the GitHub token and OAuth App yourself, and you never paste secrets into an AI chat.
+Prefer to let an AI assistant help? See [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md). You still create the GitHub token and OAuth App yourself, and you never paste secrets into an AI chat.
 
 ## Security and privacy
 
@@ -103,11 +113,13 @@ Prefer to let an AI coding agent do the typing? See [Set up with an AI coding ag
 - "Who wrote it" identifies the app (for example Claude Code), not the model or the conversation.
 - Each AI's built-in memory stays separate; this adds a shared layer on top.
 - An AI only reads your vault when it calls a tool, so the instruction in Quick start step 6 matters.
+- Search reads up to 300 notes itself (100 KB each, 1 MB in total). In a bigger vault the rest is searched with GitHub's code search, which may miss notes; the answer then says `partial: true`. See [Search](docs/configuration.md#search).
 
 ## Documentation
 
 | Document | For |
 |---|---|
+| [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md) | Setting it up step by step with an AI assistant |
 | [docs/vault-guide.md](docs/vault-guide.md) | Building a vault: folders, skills, notes, protecting secrets, syncing, seeing and undoing AI changes |
 | [docs/setup.md](docs/setup.md) | Deploying, connecting clients, turning on writes, maintenance, troubleshooting, uninstall |
 | [docs/configuration.md](docs/configuration.md) | Every setting and secret |
