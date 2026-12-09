@@ -1,4 +1,4 @@
-# <project-name>
+# one-vault-mcp
 
 > **Status: pre-1.0 (v0.2.0, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested read-only on a real Cloudflare Workers Free deployment with Claude Code on 2026-12-09; writes, the admin AI and other clients are not yet tested live. Expect changes before 1.0. The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
 
@@ -67,13 +67,13 @@ The admin tools change who can write to your vault. An AI that reads your notes 
 
 You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js 22 or newer, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`.
 
-1. **Prepare your vault.** No vault yet? Create one from [`<project-name>-vault-template`](https://github.com/<owner>/<project-name>-vault-template) ("Use this template", then choose **Private**). Already have one? Add `skills/`, `notes/` and the two workflows. Guide: [docs/vault-guide.md](docs/vault-guide.md).
+1. **Prepare your vault.** No vault yet? Create one from [`one-vault-template`](https://github.com/<owner>/one-vault-template) ("Use this template", then choose **Private**). Already have one? Add `skills/`, `notes/` and the two workflows. Guide: [docs/vault-guide.md](docs/vault-guide.md).
 2. **Protect your secrets.** GitHub doesn't scan private repos for leaked keys on the Free plan, so turn on the scanner that comes with the template: `pre-commit install`, then a first full scan with `gitleaks git -v --redact`. Do this before connecting any AI. See [Protect your secrets](docs/vault-guide.md#protect-your-secrets).
 3. **Create a GitHub token.** Fine-grained personal access token, only your vault repo, with an expiry date. *Contents: Read-only* if you only want reading; *Contents: Read and write* if you will turn on writes. Nothing else. See [step 2](docs/setup.md#2-create-the-github-token).
 4. **Deploy the server.**
    ```bash
-   git clone https://github.com/<owner>/<project-name>.git
-   cd <project-name>
+   git clone https://github.com/<owner>/one-vault-mcp.git
+   cd one-vault-mcp
    npm install
    npx wrangler login
    npx wrangler kv namespace create OAUTH_KV    # paste the ID into wrangler.jsonc

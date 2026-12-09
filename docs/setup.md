@@ -1,6 +1,6 @@
 # Setup guide
 
-> **v0.2.0, pre-1.0.** Read-only by default. Deployed and tested read-only with Claude Code on Cloudflare Workers Free on 2026-12-09. Writes, the admin AI and other clients are not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<project-name>`, `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
+> **v0.2.0, pre-1.0.** Read-only by default. Deployed and tested read-only with Claude Code on Cloudflare Workers Free on 2026-12-09. Writes, the admin AI and other clients are not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
 
 This guide takes you from zero to every AI app reading your own private vault, and, if you want, one or more apps writing to it. Each step says **what** to do, **why**, and **how to check** it worked.
 
@@ -76,8 +76,8 @@ The server reads (and, if you turn on writes, writes) your vault with a fine-gra
 ### 3.1 Get the code
 
 ```bash
-git clone https://github.com/<owner>/<project-name>.git
-cd <project-name>
+git clone https://github.com/<owner>/one-vault-mcp.git
+cd one-vault-mcp
 npm install
 npx wrangler login
 ```
