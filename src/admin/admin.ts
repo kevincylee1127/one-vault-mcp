@@ -53,7 +53,9 @@ function redirect(location: string, headers = new Headers()): Response {
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("Origin");
   const self = new URL(request.url).origin;
-  if (origin) return origin === self;
+  // Our pages send Referrer-Policy: no-referrer, so browsers send "Origin: null" on our own
+  // form posts (Fetch spec). Treat "null" as no Origin and rely on Sec-Fetch-Site instead.
+  if (origin && origin !== "null") return origin === self;
   const fetchSite = request.headers.get("Sec-Fetch-Site");
   return fetchSite === "same-origin";
 }

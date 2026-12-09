@@ -107,11 +107,16 @@ describe("/admin dashboard and revoke", () => {
     const cookie = await sessionCookie();
     const session = (await readSession(SECRET, cookie.split("=")[1]!))!;
     const csrf = await csrfToken(SECRET, session);
-    const post = (body: Record<string, string>, origin = BASE, ck = cookie) =>
+    const post = (body: Record<string, string>, origin = BASE, ck = cookie, fetchSite?: string) =>
       call(
         new Request(`${BASE}/admin/revoke`, {
           method: "POST",
-          headers: { Cookie: ck, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" },
+          headers: {
+            Cookie: ck,
+            Origin: origin,
+            "Content-Type": "application/x-www-form-urlencoded",
+            ...(fetchSite ? { "Sec-Fetch-Site": fetchSite } : {}),
+          },
           body: new URLSearchParams(body),
         }),
         makeEnv(newCounter()),
@@ -125,9 +130,13 @@ describe("/admin dashboard and revoke", () => {
     const other = (await readSession(SECRET, await createSession(SECRET, "1001")))!;
     expect((await post({ grant_id: target, csrf: await csrfToken(SECRET, other) })).status).toBe(403);
     expect((await post({ grant_id: target, csrf }, BASE, "")).status).toBe(401);
+    // Origin "null" (sent by browsers because our pages use Referrer-Policy: no-referrer)
+    // falls back to Sec-Fetch-Site: refused unless same-origin.
+    expect((await post({ grant_id: target, csrf }, "null")).status).toBe(403);
+    expect((await post({ grant_id: target, csrf }, "null", cookie, "cross-site")).status).toBe(403);
     expect(await grantIds()).toContain(target);
 
-    const ok = await post({ grant_id: target, csrf });
+    const ok = await post({ grant_id: target, csrf }, "null", cookie, "same-origin");
     expect(ok.status).toBe(303);
     expect(await grantIds()).not.toContain(target);
     // The revoked grant's access token stops working (miniflare KV; real KV may lag up to ~60 s at other edges).
