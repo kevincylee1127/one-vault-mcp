@@ -4,6 +4,10 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 ## Unreleased
 
+### Dependencies
+
+- `@cloudflare/workers-oauth-provider` pinned to 1.4.1. Client ID Metadata Documents and `jwks_uri` are now fetched without following redirects: an app whose client ID URL answers with a 3xx redirect is refused. Each allowed app's client ID URL must answer 200 directly.
+
 ### Fixes found by the 2026-12-07 local end-to-end self-test
 
 - Creating a note no longer reports "already exists" (and retries under a new name) when GitHub refuses the write for another reason, such as a rejected author email. Only GitHub's `"sha" wasn't supplied` answer means the file exists; any other `422` is reported as `upstream_error`.

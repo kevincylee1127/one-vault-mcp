@@ -104,6 +104,8 @@ createServer(async (req, res) => {
 
   // ---- fake CIMD hosts
   const cimdKey = `${host}${url.pathname}`;
+  // 1.4.1 check: a client ID URL answering 3xx must be refused (no redirect follow).
+  if (cimdKey === "client.test/oauth/redirect.json") return send(res, 302, "", { location: "https://client.test/oauth/reader.json" });
   if (CIMD[cimdKey]) {
     if (CIMD[cimdKey].verbatim) return send(res, 200, CIMD[cimdKey].verbatim, { "cache-control": "max-age=60" });
     const doc = { client_id: `https://${cimdKey}`, ...CIMD[cimdKey], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
