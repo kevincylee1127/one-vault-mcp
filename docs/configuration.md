@@ -1,6 +1,6 @@
 # Configuration
 
-> **v0.2.0 (2026-12-06, unreleased).** Checked against `@cloudflare/workers-oauth-provider` 1.4.0. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_DCR`, `ENABLE_MCP_ADMIN` and `BOOTSTRAP_ADMIN_CLIENTS` are this project's own settings, enforced by this server. v0.2.0 replaces the consent-page "allow writes" checkbox with per-connection approval (see [Permissions](#permissions)).
+> **v0.2.0 (unreleased, pre-1.0).** Checked against `@cloudflare/workers-oauth-provider` 1.4.1. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_DCR`, `ENABLE_MCP_ADMIN` and `BOOTSTRAP_ADMIN_CLIENTS` are this project's own settings, enforced by this server. v0.2.0 replaces the consent-page "allow writes" checkbox with per-connection approval (see [Permissions](#permissions)).
 
 All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), never committed files. For local development, put **test** values in `.dev.vars` (copy `.dev.vars.example`). `.dev.vars` is in `.gitignore`; never commit it.
 
@@ -28,7 +28,7 @@ All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), n
 
 ## Always blocked
 
-The server always reads and writes your repo's **default branch** (GitHub code search only indexes that branch, so search and reads stay consistent).
+The server always reads and writes your repo's **default branch** (GitHub code search, used as a fallback for big vaults, only indexes that branch, so search and reads stay consistent).
 
 These are refused whatever the settings say, for reading **and** writing: `.git/`, `.github/`, `.obsidian/`, `.claude/`, `.trash/`, `private/`, any file or folder whose name starts with `.`, symlinks, submodules, absolute paths, backslashes, percent-encoded characters, control characters, and any path containing `..`. Only `.md` files are served.
 
@@ -43,6 +43,27 @@ Fixed, not configurable:
 | Anything else, including `skills/` | none | Never writable by AI. |
 
 Every write: at most 256 KB (reads: at most 1 MB per note), refused if it looks like a credential, and committed with a server-written message and trailers (`Written-by`, `Client-Id`, `Grant-User`, `Tool`). The app cannot set the commit message.
+
+## Search
+
+`search_notes` reads your notes itself. GitHub's code search API often returns nothing for private repos, so the server doesn't rely on it.
+
+How it works, not configurable:
+
+- It looks at every readable file under the allowed folders that ends in `.md`, `.markdown` or `.txt`, in path order.
+- It reads them itself (in batches through GitHub's API), up to:
+  - **300 files**
+  - **100 KB per file**
+  - **1 MB in total**
+- A note matches when it contains **every** word of the query (not case-sensitive). File names are matched too.
+- At most 30 results. Each content hit has up to 3 short pieces of text around the words.
+
+When the vault is bigger than these limits (a file over 100 KB, more than 300 files, more than 1 MB in total, or a folder tree too big for GitHub to return whole):
+
+- The files the scan skipped are searched with **GitHub code search** instead.
+- The answer says **`partial: true`**. GitHub code search may miss notes, especially in private repos and in new notes, so treat results as incomplete.
+
+When everything fit, the answer says `partial: false` and the results are complete. To stay complete, keep big files out of the allowed folders, or narrow `VAULT_ALLOWED_PREFIXES`.
 
 ## Permissions
 
@@ -98,5 +119,6 @@ Committed with placeholders only:
 | KV writes / deletes / lists (Free) | 1,000 each per day | Writes: sign-in (about 8 with a pending write request), token refresh (2), each permission change (1), each wrong pairing code (1). Lists: `list_grants`, each permission change and each `/admin` view (1–2 each). Keeping DCR off and the app domain allowlist short protects it; repeated sign-in attempts can still use it up (availability only, no data exposed) |
 | KV reads (Free) | 100,000 per day | Each MCP request reads 2 keys (3 for an admin connection) |
 | GitHub API | 5,000 requests per hour; at most 80 writes per minute and 500 per hour (GitHub's secondary limits, which may change) | Far above personal use; a runaway AI loop is stopped by GitHub's write limit |
-| GitHub code search | 10 searches per minute, default branch, files under 384 KB | `search_notes` returns a clear error when the limit is hit; newly written notes may take a while to become searchable |
+| Search content scan | 300 files, 100 KB per file, 1 MB in total | Beyond this, `search_notes` falls back to GitHub code search for the rest and returns `partial: true` ([Search](#search)) |
+| GitHub code search (fallback only) | 10 searches per minute, default branch, files under 384 KB | Used only when the scan is partial. Often returns nothing for private repos; `search_notes` returns a clear error when the limit is hit |
 | GitHub Actions (private repos) | Monthly included usage on GitHub Free | `secret-scan` runs on every push, including the server's writes. Very frequent auto-commits use more of it |
