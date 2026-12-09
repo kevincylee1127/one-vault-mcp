@@ -19,5 +19,11 @@
       "id": "<your-OAUTH_KV-namespace-id>"
     }
   ],
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true,
+    // Cloudflare's own request logs record the full URL. Without this, the one-time
+    // GitHub `code` and `state` on /callback and /admin/callback land in Workers Logs.
+    // Needs Wrangler 4.128+.
+    "redact_query_string": true
+  }
 }

@@ -56,6 +56,18 @@ export function htmlResponse(title: string, body: string, status = 200, headers?
   return new Response(page(title, body), { status, headers: headers ?? securityHeaders() });
 }
 
+/** Shown instead of a bare 500 while required settings are missing. Names only, never values. */
+export function setupIncompletePage(missing: { name: string; problem: string }[]): Response {
+  const items = missing.map((m) => `<li><code>${escapeHtml(m.name)}</code>: ${escapeHtml(m.problem)}</li>`).join("");
+  return htmlResponse(
+    "Setup incomplete",
+    `<h1>Setup incomplete</h1><p>This server is missing required settings:</p><ul>${items}</ul>
+<p>Add them in the Cloudflare dashboard (Workers &amp; Pages → your Worker → Settings → Variables and Secrets) or with <code>npx wrangler secret put NAME</code>, then reload this page. New values apply on the next request; no redeploy is needed for secrets.</p>
+<p class="muted">See docs/configuration.md for every setting.</p>`,
+    503,
+  );
+}
+
 export function errorPage(title: string, message: string, status = 400): Response {
   return htmlResponse(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`, status);
 }

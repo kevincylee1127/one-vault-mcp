@@ -100,3 +100,31 @@ function normalizePrefix(raw: string): string | null {
   if (p.startsWith("/") || p.split("/").some((seg) => seg === "." || seg === "..")) return null;
   return p;
 }
+
+export interface MissingSetting {
+  /** Setting or binding name. Never its value. */
+  name: string;
+  /** What is wrong, in plain words. */
+  problem: string;
+}
+
+/**
+ * Settings the sign-in pages (/authorize, /callback, /admin) cannot work without.
+ * Reports names only, never values (live test 2026-12-09: /admin returned a bare
+ * 500 until the GITHUB_* secrets existed). Optional settings are not listed.
+ */
+export function missingSettings(env: Env): MissingSetting[] {
+  const out: MissingSetting[] = [];
+  const blank = (v: string | undefined) => (v ?? "").trim().length === 0;
+  if (!env.OAUTH_KV) out.push({ name: "OAUTH_KV", problem: "KV namespace binding is missing (wrangler.jsonc kv_namespaces)." });
+  if (blank(env.GITHUB_CLIENT_ID)) out.push({ name: "GITHUB_CLIENT_ID", problem: "not set (GitHub OAuth App client ID)." });
+  if (blank(env.GITHUB_CLIENT_SECRET)) out.push({ name: "GITHUB_CLIENT_SECRET", problem: "not set (GitHub OAuth App client secret)." });
+  if (blank(env.GITHUB_TOKEN)) out.push({ name: "GITHUB_TOKEN", problem: "not set (fine-grained personal access token for the vault repo)." });
+  if (blank(env.VAULT_REPO)) out.push({ name: "VAULT_REPO", problem: "not set (owner/repo of your private vault)." });
+  else if (!REPO_RE.test((env.VAULT_REPO ?? "").trim())) out.push({ name: "VAULT_REPO", problem: "must look like owner/repo, with no https:// and no .git." });
+  if (blank(env.ALLOWED_GITHUB_USER_IDS)) out.push({ name: "ALLOWED_GITHUB_USER_IDS", problem: "not set (your numeric GitHub user ID)." });
+  else if (list(env.ALLOWED_GITHUB_USER_IDS).every((id) => !/^[0-9]{1,20}$/.test(id)))
+    out.push({ name: "ALLOWED_GITHUB_USER_IDS", problem: "has no numeric ID. Use the number from https://api.github.com/users/<login> (\"id\"), not the login name." });
+  if (blank(env.ALLOWED_CLIENT_DOMAINS)) out.push({ name: "ALLOWED_CLIENT_DOMAINS", problem: "not set (for example claude.ai)." });
+  return out;
+}

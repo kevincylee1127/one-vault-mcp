@@ -3,9 +3,9 @@ import { createMcpHandler } from "agents/mcp/server";
 import { handleAdmin } from "./admin/admin";
 import { CALLBACK_PATH, clientRefusedPage, handleAuthorize, handleCallback } from "./auth/authorize";
 import { checkClient, hasReadScope, isGrantProps } from "./auth/policy";
-import { loadConfig, SCOPE_READ, SCOPE_WRITE, type Env } from "./config";
+import { loadConfig, missingSettings, SCOPE_READ, SCOPE_WRITE, type Env } from "./config";
 import { GitHubStorage } from "./github/storage";
-import { escapeHtml, htmlResponse } from "./html";
+import { escapeHtml, htmlResponse, setupIncompletePage } from "./html";
 import { consoleLogger } from "./log";
 import { buildMcpServer } from "./mcp";
 import type { AdminToolContext } from "./perm/tools";
@@ -81,6 +81,10 @@ export const apiHandler = {
 export const defaultHandler = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
+    if (path === AUTHORIZE_PATH || path === CALLBACK_PATH || path === "/") {
+      const missing = missingSettings(env);
+      if (missing.length > 0) return setupIncompletePage(missing);
+    }
     if (path === AUTHORIZE_PATH) return handleAuthorize(request, env);
     if (path === CALLBACK_PATH) return handleCallback(request, env);
     if (path === "/admin" || path.startsWith("/admin/")) return handleAdmin(request, env);
@@ -142,6 +146,9 @@ export async function preflight(request: Request, env: Env): Promise<Response | 
     }
   }
   if (url.pathname === AUTHORIZE_PATH && request.method === "GET") {
+    // A half-configured server says what is missing instead of "app not allowed" or a 500.
+    const missing = missingSettings(env);
+    if (missing.length > 0) return setupIncompletePage(missing);
     const cfg = loadConfig(env);
     const decision = checkClient(url.searchParams.get("client_id"), cfg);
     if (!decision.allowed) return clientRefusedPage(decision);

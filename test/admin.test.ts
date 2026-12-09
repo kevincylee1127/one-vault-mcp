@@ -72,10 +72,32 @@ describe("/admin sign-in", () => {
     expect(await readSession("other-secret", good)).toBeNull();
     const res = await call(new Request(`${BASE}/admin`, { headers: { Cookie: `__Host-ovm-admin=${tampered}` } }), makeEnv(newCounter()));
     expect(await res.text()).toContain("Sign in with GitHub");
-    const removed = await call(new Request(`${BASE}/admin`, { headers: { Cookie: await sessionCookie() } }), makeEnv(newCounter(), { ALLOWED_GITHUB_USER_IDS: "" }));
+    const removed = await call(new Request(`${BASE}/admin`, { headers: { Cookie: await sessionCookie() } }), makeEnv(newCounter(), { ALLOWED_GITHUB_USER_IDS: "9999" }));
     expect(await removed.text()).toContain("Sign in with GitHub");
     const expired = await readSession(SECRET, await createSession(SECRET, "1001", Date.now() - 2 * 3600_000));
     expect(expired).toBeNull();
+  });
+});
+
+describe("setup incomplete (live test 2026-12-09: /admin 500 before secrets)", () => {
+  it("/admin names the missing settings, never their values, instead of a bare 500", async () => {
+    const res = await call(new Request(`${BASE}/admin`), makeEnv(newCounter(), { GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: undefined, GITHUB_TOKEN: "" }));
+    expect(res.status).toBe(503);
+    const html = await res.text();
+    expect(html).toContain("Setup incomplete");
+    for (const name of ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_TOKEN"]) expect(html).toContain(name);
+    expect(html).not.toContain("ALLOWED_CLIENT_DOMAINS</code>");
+    expect(html).not.toContain("octo/test-vault");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("/admin/login, /authorize and /callback show the same page", async () => {
+    const env = makeEnv(newCounter(), { ALLOWED_GITHUB_USER_IDS: "octocat" });
+    for (const path of ["/admin/login", "/authorize?client_id=https%3A%2F%2Fapp.example%2Foauth%2Fclient.json", "/callback?code=c&state=s"]) {
+      const res = await call(new Request(`${BASE}${path}`), env);
+      expect(res.status, path).toBe(503);
+      expect(await res.text()).toContain("ALLOWED_GITHUB_USER_IDS");
+    }
   });
 });
 

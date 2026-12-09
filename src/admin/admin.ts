@@ -1,11 +1,11 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import { loadConfig, type Config, type Env } from "../config";
+import { loadConfig, missingSettings, type Config, type Env } from "../config";
 import { githubAuthorizeUrl, githubUserIdFromCode, GitHubLoginError, randomToken } from "../auth/github-login";
 import { readAudit } from "../perm/audit";
 import { listConnections, pageAction, pageRevokeGrant, pageSetMcpAdmin, type PageAction, type PermDeps } from "../perm/grants";
 import { CONNECTION_ID_RE, getSettings } from "../perm/store";
 import { GitHubStorage, type VaultStorage } from "../github/storage";
-import { errorPage, escapeHtml, htmlResponse, securityHeaders } from "../html";
+import { errorPage, escapeHtml, htmlResponse, securityHeaders, setupIncompletePage } from "../html";
 import { consoleLogger, type Logger } from "../log";
 import { parseTrailers, sanitizeOneLine } from "../vault/provenance";
 import {
@@ -76,9 +76,8 @@ export async function handleAdmin(request: Request, env: Env, deps: AdminDeps = 
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
-  if (!cfg.githubClientId || !cfg.githubClientSecret) {
-    return errorPage("Not configured", "GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be set.", 500);
-  }
+  const missing = missingSettings(env);
+  if (missing.length > 0) return setupIncompletePage(missing);
 
   if (path === "/admin/login" && request.method === "GET") {
     const state = randomToken(24);
