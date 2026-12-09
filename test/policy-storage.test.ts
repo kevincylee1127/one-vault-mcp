@@ -91,6 +91,22 @@ describe("GitHubStorage (mocked fetch)", () => {
     expect(url).not.toContain("ref=");
   });
 
+  it("getTexts batches files through GraphQL with paths as variables only", async () => {
+    let body: { query: string; variables: Record<string, string> } = { query: "", variables: {} };
+    const f = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      body = JSON.parse(String(init!.body));
+      return json({ data: { repository: { f0: { text: "hi", isBinary: false, isTruncated: false }, f1: { text: null, isBinary: true, isTruncated: false }, f2: null } } });
+    });
+    const s = new GitHubStorage("tok", "octo/vault", f as unknown as typeof fetch);
+    const evil = 'notes/x") { id } }#.md';
+    const out = await s.getTexts(["notes/a.md", "notes/b.bin", evil]);
+    expect([...out]).toEqual([["notes/a.md", "hi"]]);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(String(f.mock.calls[0]![0])).toBe("https://api.github.com/graphql");
+    expect(body.query).not.toContain("notes/");
+    expect(body.variables).toMatchObject({ owner: "octo", name: "vault", e0: "HEAD:notes/a.md", e2: `HEAD:${evil}` });
+  });
+
   it("create without sha: 422 means the file exists (no overwrite)", async () => {
     let body: Record<string, unknown> = {};
     const f = vi.fn(async (_u: unknown, init?: RequestInit) => {

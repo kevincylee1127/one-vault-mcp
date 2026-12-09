@@ -146,7 +146,7 @@ createServer(async (req, res) => {
   const repoPrefix = `/repos/${REPO}`;
   if (url.pathname === repoPrefix) return send(res, 200, { full_name: REPO, default_branch: "main", private: true });
   if (url.pathname === `${repoPrefix}/git/trees/main`) {
-    const tree = [...files.keys()].map((p) => ({ path: p, mode: "100644", type: "blob", sha: blobSha(files.get(p)) }));
+    const tree = [...files.keys()].map((p) => ({ path: p, mode: "100644", type: "blob", sha: blobSha(files.get(p)), size: Buffer.byteLength(files.get(p)) }));
     for (const [p, target] of symlinks) tree.push({ path: p, mode: "120000", type: "blob", sha: blobSha(target) });
     tree.push({ path: "notes/sub", mode: "160000", type: "commit", sha: "1".repeat(40) });
     return send(res, 200, { sha: "t", tree, truncated: false });
@@ -154,6 +154,16 @@ createServer(async (req, res) => {
   if (url.pathname === `${repoPrefix}/commits`) {
     const n = Number(url.searchParams.get("per_page") ?? 30);
     return send(res, 200, commits.slice(0, n).map((c) => ({ sha: c.sha, html_url: `https://github.com/${REPO}/commit/${c.sha}`, commit: { message: c.message, author: { date: c.date, ...(c.author ?? {}) } } })));
+  }
+  if (url.pathname === "/graphql" && req.method === "POST") {
+    const { variables = {} } = JSON.parse(raw);
+    const repository = {};
+    for (const [k, v] of Object.entries(variables)) {
+      if (!/^e\d+$/.test(k)) continue;
+      const path = String(v).replace(/^HEAD:/, "");
+      repository[`f${k.slice(1)}`] = files.has(path) ? { text: files.get(path), isBinary: false, isTruncated: false } : null;
+    }
+    return send(res, 200, { data: { repository } });
   }
   if (url.pathname === "/search/code") {
     const q = url.searchParams.get("q") ?? "";

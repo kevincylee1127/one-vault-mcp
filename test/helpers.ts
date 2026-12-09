@@ -33,6 +33,8 @@ export class FakeStorage implements VaultStorage {
   /** Change the file's sha right before the next update (simulates a concurrent writer). */
   concurrentEditOnNextUpdate = false;
   truncated = false;
+  /** Pretend a file is this many bytes in the tree (to exercise scan limits). */
+  sizeOverride = new Map<string, number>();
 
   async add(path: string, content: string, kind: FakeEntry["kind"] = "file", target?: string) {
     this.files.set(path, { content, sha: await gitBlobSha(content), kind, target });
@@ -59,6 +61,7 @@ export class FakeStorage implements VaultStorage {
       sha: e.sha,
       type: e.kind === "submodule" ? "commit" : "blob",
       mode: e.kind === "symlink" ? "120000" : e.kind === "submodule" ? "160000" : "100644",
+      ...(e.kind === "file" ? { size: this.sizeOverride.get(path) ?? new TextEncoder().encode(e.content).length } : {}),
     }));
     return { entries, truncated: this.truncated };
   }
@@ -66,6 +69,16 @@ export class FakeStorage implements VaultStorage {
   async searchCode(terms: string[]): Promise<SearchHit[]> {
     this.calls.push(`search ${terms.join(" ")}`);
     return this.searchResults;
+  }
+
+  async getTexts(paths: string[]): Promise<Map<string, string>> {
+    this.calls.push(`texts ${paths.length}`);
+    const out = new Map<string, string>();
+    for (const p of paths) {
+      const e = this.files.get(p);
+      if (e && e.kind === "file") out.set(p, e.content);
+    }
+    return out;
   }
 
   async createFile(path: string, content: string, message: string, author: Author): Promise<CreateOutcome> {

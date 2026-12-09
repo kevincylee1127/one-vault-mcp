@@ -97,12 +97,38 @@ describe("read tools", () => {
 
   it("search_notes quotes terms so qualifiers cannot be injected, and matches file names", async () => {
     const s = await vault();
+    s.sizeOverride.set("notes/a.md", 10 * 1024 * 1024); // force partial scan -> code search used
     const r = await searchNotes(testCtx(s), 'sub repo:other/repo "b');
     expect(s.calls.find((c) => c.startsWith("search"))).toBe("search sub repo:other/repo b");
     expect(r.results).toEqual([]);
+    expect(r.partial).toBe(true);
     const r2 = await searchNotes(testCtx(s), "sub");
     expect(r2.results.map((x) => x.path)).toEqual(["notes/sub/b.md"]);
     expect(await errCode(searchNotes(testCtx(s), "x".repeat(300)))).toBe("invalid_input");
+  });
+
+  it("search_notes scans contents itself, never private/inbox-out-of-scope/symlinks", async () => {
+    const s = await vault();
+    const r = await searchNotes(testCtx(s), "HELLO");
+    expect(r.partial).toBe(false);
+    expect(r.results).toEqual([{ path: "notes/a.md", fragments: ["# A\nhello world"], match: "content" }]);
+    expect(s.calls.some((c) => c.startsWith("search"))).toBe(false); // small vault: no GitHub code search
+    expect((await searchNotes(testCtx(s), "secret")).results).toEqual([]);
+    expect((await searchNotes(testCtx(s), "outside")).results).toEqual([]);
+    expect((await searchNotes(testCtx(s), "hello nothere")).results).toEqual([]);
+  });
+
+  it("search_notes content hits come before filename hits and fragments are bounded", async () => {
+    const s = await vault();
+    await s.add("notes/hello.md", "nothing");
+    await s.add("notes/long.md", "x".repeat(5000) + " hello " + "y".repeat(5000));
+    const r = await searchNotes(testCtx(s), "hello");
+    expect(r.results.map((x) => [x.path, x.match])).toEqual([
+      ["notes/a.md", "content"],
+      ["notes/long.md", "content"],
+      ["notes/hello.md", "filename"],
+    ]);
+    expect(r.results[1]!.fragments[0]!.length).toBeLessThanOrEqual(300);
   });
 
   it("list_skills reads the index and drops entries whose path does not match", async () => {

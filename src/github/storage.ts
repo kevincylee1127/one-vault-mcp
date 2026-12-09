@@ -21,6 +21,8 @@ export interface TreeEntry {
   mode: string; // 100644, 100755, 120000 (symlink), 160000 (submodule), 040000 (tree)
   type: string; // blob | tree | commit
   sha: string;
+  /** Blob size in bytes (GitHub includes it for blobs in a recursive tree). */
+  size?: number;
 }
 
 export interface SearchHit {
@@ -53,12 +55,15 @@ export interface VaultStorage {
   getFile(path: string): Promise<RemoteFile | null>;
   getTree(): Promise<{ entries: TreeEntry[]; truncated: boolean }>;
   searchCode(terms: string[]): Promise<SearchHit[]>;
+  /** Text of many files in one or a few requests; binary/missing files are left out. */
+  getTexts(paths: string[]): Promise<Map<string, string>>;
   createFile(path: string, content: string, message: string, author: Author): Promise<CreateOutcome>;
   updateFile(path: string, content: string, sha: string, message: string, author: Author): Promise<UpdateOutcome>;
   listCommits(limit: number): Promise<CommitInfo[]>;
 }
 
 const API = "https://api.github.com";
+const GRAPHQL_BATCH = 100;
 
 export function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
@@ -174,6 +179,36 @@ export class GitHubStorage implements VaultStorage {
       path: String(item.path ?? ""),
       fragments: (item.text_matches ?? []).map((m) => String(m.fragment ?? "")).filter(Boolean),
     }));
+  }
+
+  async getTexts(paths: string[]): Promise<Map<string, string>> {
+    // GitHub GraphQL: one request per batch of files, instead of one REST call
+    // per file (Workers Free allows 50 subrequests per request). Paths go in
+    // as variables, never into the query text.
+    const out = new Map<string, string>();
+    const [owner = "", name = ""] = this.repo.split("/");
+    for (let i = 0; i < paths.length; i += GRAPHQL_BATCH) {
+      const batch = paths.slice(i, i + GRAPHQL_BATCH);
+      const vars: Record<string, string> = { owner, name };
+      const decl = ["$owner: String!", "$name: String!"];
+      const fields: string[] = [];
+      batch.forEach((path, j) => {
+        vars[`e${j}`] = `HEAD:${path}`;
+        decl.push(`$e${j}: String!`);
+        fields.push(`f${j}: object(expression: $e${j}) { ... on Blob { text isBinary isTruncated } }`);
+      });
+      const query = `query(${decl.join(", ")}) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
+      const res = await this.call(`/graphql`, { method: "POST", body: JSON.stringify({ query, variables: vars }) });
+      if (!res.ok) this.fail(res, "file contents");
+      const data = (await res.json()) as { data?: { repository?: Record<string, { text?: string | null; isBinary?: boolean; isTruncated?: boolean } | null> | null } };
+      const repo = data.data?.repository;
+      if (!repo) throw new ToolError("upstream_error", "GitHub returned no repository for file contents.");
+      batch.forEach((path, j) => {
+        const blob = repo[`f${j}`];
+        if (blob && !blob.isBinary && !blob.isTruncated && typeof blob.text === "string") out.set(path, blob.text);
+      });
+    }
+    return out;
   }
 
   async createFile(path: string, content: string, message: string, author: Author): Promise<CreateOutcome> {
