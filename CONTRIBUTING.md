@@ -21,6 +21,8 @@ npm run check                     # typecheck + tests + wrangler deploy --dry-ru
 npx wrangler dev
 ```
 
+Local end-to-end tests (real Worker in `wrangler dev` against a fake GitHub): see [test/e2e/README.md](test/e2e/README.md). Delete `test/e2e/.wrangler/` before each run; stale local KV makes checks fail.
+
 **Required:** install the gitleaks pre-commit hook (`brew install pre-commit gitleaks`, then `pre-commit install`). CI runs gitleaks too, but a key that reaches a public pull request is already public, so it has to be caught on your computer.
 
 Never commit `.dev.vars`, real tokens, your vault's name, your Worker URL, or real notes. Tests use fake data from the vault template only.
@@ -34,11 +36,12 @@ Never commit `.dev.vars`, real tokens, your vault's name, your Worker URL, or re
 - New GitHub Actions must be pinned to a full commit SHA and declare minimal `permissions:`.
 - Any change to path rules, sign-in, write permissions or tools needs tests for the refusal cases (see the existing path-policy and write-permission tests).
 - Never let a tool argument influence the commit message, trailers or author. Provenance is written by the server only.
+- Never log a request URL, query string, form body or token. Log through `src/log.ts` (it redacts `code`, `state` and token parameters); use `redactUrl()` if a URL is ever needed. Keep `observability.redact_query_string: true` in `wrangler.jsonc`.
 - Update `CHANGELOG.md` under **Unreleased**.
 
 ## Adding a client to the docs
 
-Tested an AI app that isn't listed in [docs/setup.md](docs/setup.md#5-connect-your-ai-clients)? Add a section with the exact steps, your plan with that app, and the date you tested.
+Tested an AI app that isn't listed in [docs/setup.md](docs/setup.md#8-connect-other-ai-apps)? Add a section with the exact steps, your plan with that app, and the date you tested.
 
 ## Code of conduct
 

@@ -1,6 +1,6 @@
 # one-vault-mcp
 
-> **Status: pre-1.0 (v0.2.0, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested read-only on a real Cloudflare Workers Free deployment with Claude Code on 2026-12-09; writes, the admin AI and other clients are not yet tested live. Expect changes before 1.0. The project name, owner and links are placeholders. The license is not decided yet (see [License](#license)).
+> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code on 2026-12-09: read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`. Not yet tested live: claude.ai, ChatGPT, Cursor, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0. The project owner and links are placeholders. The license is not decided yet (see [License](#license)).
 
 One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
 
@@ -31,7 +31,7 @@ The AI types and explains. You click the approve buttons and **type every secret
 
 - **Same memory everywhere.** Write a skill once; every connected AI can use it.
 - **No lock-in.** Your vault is plain markdown in your own GitHub repo.
-- **Free to run.** Fits the Cloudflare Workers Free plan and GitHub Free for personal use. Some AI apps only allow custom MCP servers on certain plans; see [Clients](docs/setup.md#5-connect-your-ai-clients).
+- **Free to run.** Fits the Cloudflare Workers Free plan and GitHub Free for personal use. Some AI apps only allow custom MCP servers on certain plans; see [Clients](docs/setup.md#8-connect-other-ai-apps).
 - **Safe by default.** Writing is off until you turn it on, and even then every new connection starts read-only and must be approved one by one; writes go only to `inbox/` and `notes/`, and every change is a git commit you can undo.
 
 ## Features
@@ -65,34 +65,40 @@ The admin tools change who can write to your vault. An AI that reads your notes 
 
 ## Quick start
 
-You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js 22 or newer, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`.
+You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js 22 or newer, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`. This is the order that worked in the live test; [docs/setup.md](docs/setup.md) has every step in full.
 
-1. **Prepare your vault.** No vault yet? Create one from [`one-vault-template`](https://github.com/<owner>/one-vault-template) ("Use this template", then choose **Private**). Already have one? Add `skills/`, `notes/` and the two workflows. Guide: [docs/vault-guide.md](docs/vault-guide.md).
-2. **Protect your secrets.** GitHub doesn't scan private repos for leaked keys on the Free plan, so turn on the scanner that comes with the template: `pre-commit install`, then a first full scan with `gitleaks git -v --redact`. Do this before connecting any AI. See [Protect your secrets](docs/vault-guide.md#protect-your-secrets).
-3. **Create a GitHub token.** Fine-grained personal access token, only your vault repo, with an expiry date. *Contents: Read-only* if you only want reading; *Contents: Read and write* if you will turn on writes. Nothing else. See [step 2](docs/setup.md#2-create-the-github-token).
-4. **Deploy the server.**
+1. **Create your vault.** From [`one-vault-template`](https://github.com/<owner>/one-vault-template): **Use this template** → **Create a new repository** → **Private**. Turn on secret scanning (`pre-commit install`, then `gitleaks git -v --redact`) before connecting any AI. See [docs/vault-guide.md](docs/vault-guide.md).
+2. **Create the KV namespace and deploy** (no secrets yet; you need the Worker URL):
    ```bash
    git clone https://github.com/<owner>/one-vault-mcp.git
    cd one-vault-mcp
-   npm install
+   npm ci
    npx wrangler login
    npx wrangler kv namespace create OAUTH_KV    # paste the ID into wrangler.jsonc
-   npx wrangler secret put GITHUB_TOKEN
-   npx wrangler secret put VAULT_REPO            # <your-name>/<your-vault-repo>
-   # plus the OAuth App secrets, your GitHub user ID and the app domains you allow:
-   # see docs/setup.md#3-deploy-the-server
-   npx wrangler deploy
+   npx wrangler deploy                          # prints https://<worker>.<subdomain>.workers.dev
    ```
-5. **Test it.** Run `npx @modelcontextprotocol/inspector`, connect to `https://<worker>.<subdomain>.workers.dev/mcp`, approve the consent page, sign in with GitHub, and call `list_skills`.
-6. **Connect your AI and tell it to use the vault.** For example, Claude Code:
+3. **Find your numeric GitHub user ID:** open `https://api.github.com/users/<your-github-user>` and copy `"id"` (the number, not the login).
+4. **Create a GitHub OAuth App:** Homepage = your Worker URL; callback URLs = `<worker-url>/callback` **and** (via **Add callback URL**) `<worker-url>/admin/callback`, both exact, wildcard matching off.
+5. **Create a fine-grained token:** only your vault repo, *Contents: Read-only*, with an expiry date. Nothing else.
+6. **Set every setting**, then open `<worker-url>/admin` and sign in:
+   ```bash
+   npx wrangler secret put GITHUB_CLIENT_ID
+   npx wrangler secret put GITHUB_CLIENT_SECRET
+   npx wrangler secret put GITHUB_TOKEN
+   npx wrangler secret put VAULT_REPO               # <your-github-user>/<your-vault-repo>
+   npx wrangler secret put ALLOWED_GITHUB_USER_IDS  # the number from step 3
+   npx wrangler secret put ALLOWED_CLIENT_DOMAINS   # claude.ai
+   ```
+   Until they're all set, the sign-in pages show **Setup incomplete** and name what's missing.
+7. **Connect Claude Code and test:**
    ```bash
    claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp
    ```
-   Then add to your custom instructions or `CLAUDE.md`:
+   Then `/mcp` in Claude Code → authenticate → approve the consent page and GitHub. Check `list_skills`, `read_note`, `search_notes`, that `private/` is refused, and that there are no write tools. Then add to your custom instructions or `CLAUDE.md`:
 
    > Before answering, call `list_skills`. If a skill matches the task, call `get_skill` and follow it.
 
-Want an app to write? Read [Turn on writes](docs/setup.md#7-turn-on-writes-optional) first. Want an admin AI? Read [Admin tools: read this first](#admin-tools-read-this-first).
+Want an app to write? Read [Turn on writes](docs/setup.md#10-turn-on-writes-optional) first. In short: token → *Contents: Read and write*; `ENABLE_WRITES=true`; **Allow writes** for that one connection on `/admin`; then reconnect in the app so it reloads its tools. Want an admin AI? Read [Admin tools: read this first](#admin-tools-read-this-first).
 
 Full guide, with every variable, each client, maintenance, troubleshooting and uninstall: **[docs/setup.md](docs/setup.md)**.
 
@@ -104,6 +110,7 @@ Prefer to let an AI assistant help? See [docs/ai-assisted-setup.md](docs/ai-assi
 - **Anything an AI reads is sent to that AI's company.** Keep passwords, keys, ID numbers and financial notes out of your vault, ideally in a password manager or a separate repo the token cannot read.
 - **Scan for secrets before you commit.** The vault template ships a two-layer gitleaks setup (a local pre-commit hook and a GitHub workflow). See [Protect your secrets](docs/vault-guide.md#protect-your-secrets).
 - Every request must be signed in through OAuth. Each app gets a consent page showing who it is and where access will be sent; only app domains you allow, and only the GitHub account IDs on your allowlist, get in. Approve a consent page only right after you started connecting that app yourself.
+- Logs hold metadata only (tool, path, app, result), never note content or tokens. One-time sign-in codes are redacted from the server's own logs, and `wrangler.jsonc` tells Cloudflare to drop query strings from its request logs (`observability.redact_query_string`).
 - With writes on, the GitHub token can change your vault. Read what that means in [docs/threat-model.md](docs/threat-model.md). Report vulnerabilities via [SECURITY.md](SECURITY.md).
 
 ## Limits
@@ -112,7 +119,7 @@ Prefer to let an AI assistant help? See [docs/ai-assisted-setup.md](docs/ai-assi
 - If you and an AI change the same note before you sync, you may get a merge conflict to resolve by hand.
 - "Who wrote it" identifies the app (for example Claude Code), not the model or the conversation.
 - Each AI's built-in memory stays separate; this adds a shared layer on top.
-- An AI only reads your vault when it calls a tool, so the instruction in Quick start step 6 matters.
+- An AI only reads your vault when it calls a tool, so the instruction in Quick start step 7 matters.
 - Search reads up to 300 notes itself (100 KB each, 1 MB in total). In a bigger vault the rest is searched with GitHub's code search, which may miss notes; the answer then says `partial: true`. See [Search](docs/configuration.md#search).
 
 ## Documentation

@@ -2,19 +2,28 @@
 
 All notable changes are listed here. This project uses [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## Unreleased (0.2.x)
+
+### Fixes found by the 2026-12-09 live test (Cloudflare Workers Free, Claude Code)
+
+- **Every tool failed on a real Worker** with "Illegal invocation": the GitHub client called the global `fetch` unbound, which workerd rejects. Unit and e2e tests injected their own fetcher, so they missed it. Now wrapped; regression test added. (commit `ba86d4e`)
+- **`search_notes` found nothing in note contents**, because GitHub's REST code search often returns nothing for private repos. The server now reads note contents itself (up to 300 files, 100 KB per file, 1 MB in total) and only uses code search for what the scan skipped, in which case the answer says `partial: true`. (commit `75b47f5`)
+- **`/admin` buttons answered "Cross-site request refused."** The page sends `Referrer-Policy: no-referrer`, so browsers send `Origin: null` on its own form posts. `null` is now treated as "no Origin" and the request must carry `Sec-Fetch-Site: same-origin`; the per-session CSRF token is still checked. (commit `0df635a`)
+- **`/admin` answered a bare `500` until the `GITHUB_*` secrets existed.** `/`, `/admin`, `/authorize` and `/callback` now answer `503` **Setup incomplete** and list each missing or malformed required setting by name (never its value): `OAUTH_KV`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_TOKEN`, `VAULT_REPO` (also when not `owner/repo`), `ALLOWED_GITHUB_USER_IDS` (also when it holds no numeric ID), `ALLOWED_CLIENT_DOMAINS`. Tests added. `/mcp` is unchanged.
+- **The one-time GitHub `code` and `state` appeared in Cloudflare's logs** as part of the `/callback` URL. Those request URLs are recorded by Cloudflare's built-in Workers Logs, not by this server's code. `wrangler.jsonc` now sets `observability.redact_query_string: true` (Wrangler 4.128+), which tells Cloudflare to drop query strings from its logs and traces. As defence in depth, the server's own logger now replaces `code`, `state`, `code_verifier` and token parameters in any logged string with `REDACTED`. Tests added (`test/logging.test.ts`). Not yet checked on a live deployment.
 
 ### Docs
 
-- New [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md): set up step by step with an AI assistant. Starter prompt, 13 checkpoints with commands, checks and common fixes, based on the 2026-12-09 live deploy.
-- README: "Set it up with an AI assistant" section; states the project is pre-1.0 and read-only by default.
-- `docs/setup.md`: points to the new guide; Node.js 22 or newer; Cloudflare dashboard path for secrets; `/admin` check; new troubleshooting rows (search, `/admin` 500, first-call CPU, stale `.wrangler/state`); Claude Code marked verified on a deployed Worker (read-only).
-- `docs/configuration.md`: checked against `workers-oauth-provider` 1.4.1 (was 1.4.0); new [Search](docs/configuration.md#search) section with the content-scan limits.
-
-### Fixes found by the 2026-12-09 live test
-
-- The GitHub client no longer crashes on a real Worker ("Illegal invocation" when calling the global `fetch` unbound). Every tool failed before this fix.
-- `search_notes` now reads note contents itself, because GitHub's code search often returns nothing for private repos. It scans up to 300 files, 100 KB per file, 1 MB in total. Beyond that it falls back to GitHub code search for the rest and returns `partial: true`.
+- `docs/setup.md` reorganised around the order that worked live: vault from template → KV + first deploy → numeric GitHub user ID → OAuth App with **both** callback URLs → fine-grained token → **every** setting before `/admin` → connect Claude Code and test → other apps → writes. Section numbers changed (clients are now step 8, writes step 10, troubleshooting step 12).
+- Tested-live note: read-only tools, writes (`inbox_append`, `begin_edit`/`commit_edit`) and `/admin` on 2026-12-09 with Claude Code. Still untested: claude.ai, ChatGPT, Cursor, MCP admin role, revoke propagation.
+- OAuth App: how to add the second callback URL (**Add callback URL**), wildcard matching off, "callback URL" = "redirect URI", up to 10 since August 2026; "Expire user access tokens" can stay on (the server uses GitHub's user token once to read the user ID and never stores it). New troubleshooting row for GitHub's "Be careful! The redirect_uri is not associated with this application." page.
+- Easy way to find the numeric user ID (`https://api.github.com/users/<login>` → `"id"`).
+- Fine-grained token permissions can be edited in place; the token value doesn't change, so nothing needs re-pasting into Cloudflare.
+- Writes: the tested flow (token → Read and write, `ENABLE_WRITES=true`, `WRITE_CLIENTS` = Claude Code's client ID, **Allow writes** on `/admin`, then `/mcp` → **Reconnect** in Claude Code) and the write test checklist with the expected `conflict` and `forbidden_path` answers. Commit authors such as `Claude Code <claude.ai@one-vault-mcp.invalid>` are accepted by GitHub (verified live).
+- `docs/ai-assisted-setup.md`: checkpoints reordered the same way; new checkpoints for the user ID and for writes; the starter prompt and rules now tell the helper AI to test only through the vault MCP tools, never local files.
+- New "Logs and privacy" notes in setup, configuration and the threat model (T10).
+- `docs/vault-guide.md`: template maintainers must tick **Settings → General → Template repository** for the "Use this template" button.
+- Earlier in this cycle: new [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md); README "Set it up with an AI assistant" section; Node.js 22 or newer; `docs/configuration.md` checked against `workers-oauth-provider` 1.4.1, new [Search](docs/configuration.md#search) section.
 
 ### Dependencies
 

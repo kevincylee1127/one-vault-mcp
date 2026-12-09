@@ -1,6 +1,6 @@
 # Vault guide
 
-> **Draft (2026-12-06).** Placeholders: `<owner>`.
+> **Draft (updated 2026-12-09).** Placeholders: `<owner>`.
 
 This guide gets you from nothing to a private vault that this server can read, and, if you turn on writes, add to. If you already have an Obsidian vault in a private GitHub repo, skim [Folder rules](#3-folder-rules) and do [Protect your secrets](#protect-your-secrets), then go to [docs/setup.md](setup.md).
 
@@ -32,6 +32,8 @@ Your vault lives in a **private** GitHub repo. The server reads it through the G
 2. Click **Use this template**, then **Create a new repository**.
 3. Choose **Private**. This matters: a public vault is readable by anyone.
 4. Clone it to your computer and open the folder in Obsidian ("Open folder as vault").
+
+No **Use this template** button? It only appears when the template repo is marked as a template. **If you maintain the template or a fork of it:** open that repo → **Settings** → **General** → tick **Template repository**. Otherwise, ask the owner, or use Option B with a copy of the template's files.
 
 You get this structure:
 
@@ -278,7 +280,7 @@ The `skills-index` workflow commits `skills/_index.json` back to the repo, and A
 
 Only relevant if you turned on writes. Every change the server makes is one commit:
 
-- **Author:** the app's name (for example `Claude Code`). The committer is you, because the commit is made with your token.
+- **Author:** the app's name with an address that can never receive mail, built from the app's domain, for example `Claude Code <claude.ai@one-vault-mcp.invalid>`. GitHub accepts it (checked live on 2026-12-09). The committer is you, the token's owner, because the commit is made with your token.
 - **Message:** written by the server, never by the AI, like this:
 
 ```

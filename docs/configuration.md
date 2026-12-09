@@ -1,6 +1,8 @@
 # Configuration
 
-> **v0.2.0 (unreleased, pre-1.0).** Checked against `@cloudflare/workers-oauth-provider` 1.4.1. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_DCR`, `ENABLE_MCP_ADMIN` and `BOOTSTRAP_ADMIN_CLIENTS` are this project's own settings, enforced by this server. v0.2.0 replaces the consent-page "allow writes" checkbox with per-connection approval (see [Permissions](#permissions)).
+> **v0.2.x (unreleased, pre-1.0).** Checked against `@cloudflare/workers-oauth-provider` 1.4.1. `ALLOWED_CLIENT_DOMAINS`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_DCR`, `ENABLE_MCP_ADMIN` and `BOOTSTRAP_ADMIN_CLIENTS` are this project's own settings, enforced by this server. v0.2.0 replaces the consent-page "allow writes" checkbox with per-connection approval (see [Permissions](#permissions)).
+
+Set **every required setting before** you open `/admin` or connect an app. While one is missing or malformed, `/`, `/admin`, `/authorize` and `/callback` answer `503` **Setup incomplete** and list the missing names (never values).
 
 All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), never committed files. For local development, put **test** values in `.dev.vars` (copy `.dev.vars.example`). `.dev.vars` is in `.gitignore`; never commit it.
 
@@ -12,8 +14,8 @@ All personal values are **Worker secrets** (`npx wrangler secret put <NAME>`), n
 | `VAULT_REPO` | `octocat/my-vault` | Your private vault repo, as `owner/name`. |
 | `GITHUB_CLIENT_ID` | `Ov23li...` | OAuth App client ID, used only to confirm who you are. The app requests no scopes, and the server discards GitHub's sign-in token. |
 | `GITHUB_CLIENT_SECRET` | (secret) | OAuth App client secret. |
-| `ALLOWED_GITHUB_USER_IDS` | `583231` | Comma-separated numeric GitHub user IDs allowed to sign in. Find yours at `https://api.github.com/users/<your-username>` (the `id` field). IDs never change; usernames can be renamed and re-registered by someone else, so they are not used. Empty means no one gets in. |
-| `ALLOWED_CLIENT_DOMAINS` | `<app-domain-1>,<app-domain-2>` | Comma-separated host names of the AI apps allowed to connect. An app identifies itself with a Client ID Metadata Document: an `https://` URL it hosts. The host of that URL must **exactly** match one entry (no wildcards, no subdomain matching). Requests from other apps are refused before anything is read from or written to storage (checked by this server before the OAuth library runs). Checked on every request, so removing a domain cuts that app off immediately. The domains real apps use are listed in [setup step 5](setup.md#5-connect-your-ai-clients) once verified. |
+| `ALLOWED_GITHUB_USER_IDS` | `583231` | Comma-separated numeric GitHub user IDs allowed to sign in. Find yours by opening `https://api.github.com/users/<your-username>` in a browser and copying the number in `"id"` (not `login`, not `node_id`). IDs never change; usernames can be renamed and re-registered by someone else, so they are not used. Empty means no one gets in. |
+| `ALLOWED_CLIENT_DOMAINS` | `<app-domain-1>,<app-domain-2>` | Comma-separated host names of the AI apps allowed to connect. An app identifies itself with a Client ID Metadata Document: an `https://` URL it hosts. The host of that URL must **exactly** match one entry (no wildcards, no subdomain matching). Requests from other apps are refused before anything is read from or written to storage (checked by this server before the OAuth library runs). Checked on every request, so removing a domain cuts that app off immediately. The domains real apps use are listed in [setup step 8](setup.md#8-connect-other-ai-apps) once verified. |
 
 ## Optional
 
@@ -88,12 +90,16 @@ Rules the server enforces (not configurable):
 
 ## GitHub OAuth App callback URLs
 
-Register **both** of these as callback URLs on the OAuth App, with wildcard matching off:
+Register **both** of these as callback URLs on the OAuth App (enter the first, then **Add callback URL** for the second), each exact and with wildcard matching off:
 
 | URL | Used by |
 |---|---|
 | `https://<worker>.<subdomain>.workers.dev/callback` | Signing in when an AI app connects |
 | `https://<worker>.<subdomain>.workers.dev/admin/callback` | Signing in to `/admin` |
+
+GitHub may call them "callback URLs" or "redirect URIs"; they're the same. OAuth Apps accept up to 10 since August 2026 ([GitHub changelog, 2026-08-14](https://github.blog/changelog/2026-08-14-multiple-redirect-uris-and-token-refresh-for-oauth-apps/)). If `/admin/callback` is missing, AI apps still connect, but `/admin` sign-in stops on GitHub's "Be careful! The redirect_uri is not associated with this application." page.
+
+**Expire user access tokens** can stay on (the default for new OAuth Apps): the server uses GitHub's user token once to read your user ID and never stores or refreshes it.
 
 ## Admin page
 
@@ -108,6 +114,7 @@ Committed with placeholders only:
 | `kv_namespaces[].id` for `OAUTH_KV` | The ID printed by `npx wrangler kv namespace create OAUTH_KV`. Not a secret, but it's yours, so don't open a pull request with it. `OAUTH_KV` holds sign-in grants only, never note content. |
 | `compatibility_flags` | Must include `global_fetch_strictly_public` (required by the library to fetch app metadata documents safely) and `nodejs_compat` (the MCP handler uses `AsyncLocalStorage`). |
 | `compatibility_date` | `2024-11-11` or later (required by the library for metadata caching). |
+| `observability.redact_query_string` | `true` (needs Wrangler 4.128+). Cloudflare's Workers Logs record each request URL; GitHub's one-time sign-in `code` and `state` arrive in the query string of `/callback` and `/admin/callback`. This makes Cloudflare drop query strings from its logs and traces. Keep it on. |
 
 ## Limits to know
 

@@ -38,7 +38,7 @@ Branch protection, which could block force-pushes, is not available for private 
 | T7 | A GitHub workflow is abused | Workflows pinned to commit SHAs, minimal `permissions:`; the server refuses to write `.github/`, and the token has no *Workflows* permission | Don't add unpinned third-party actions |
 | T8 | A dependency is compromised | Lockfile committed; Dependabot alerts; pinned actions | Update when security releases come out |
 | T9 | Someone floods the server | Unsigned requests are rejected cheaply; the Free plan stops at its daily limit and never bills you. Apps outside `ALLOWED_CLIENT_DOMAINS` are refused before anything is stored. Sign-in attempts through an allowed app still write to KV (1,000 writes a day), so a flood can block new sign-ins until 00:00 UTC (availability only). Measured locally with the library version in use: one complete sign-in uses about 7 KV writes and deletes (8 with a pending write request); a tricked admin AI calling `list_grants` in a loop can use up the 1,000 KV list operations a day (availability only) | Keep DCR off (the default) and the domain list short |
-| T10 | Logs leak content | Logs hold only time, user ID, app ID, tool, path, `sha` and result; never note content or tokens | Nothing |
+| T10 | Logs leak content or sign-in codes | The server's log lines hold only time, user ID, app ID, tool, path, `sha` and result, never note content or tokens; any `code`, `state` or token parameter in a logged string is replaced with `REDACTED`. Cloudflare's own request logs record request URLs, so `wrangler.jsonc` sets `observability.redact_query_string: true` to keep GitHub's one-time `code` out of them | Keep `redact_query_string` on; don't share log exports |
 | T11 | An AI app is compromised or misbehaves | Each connection has its own grant and rights, re-checked on every request. Removing its domain from `ALLOWED_CLIENT_DOMAINS` cuts it off on the next request (admin included); **Remove writes** or a `WRITE_CLIENTS` ceiling makes it read-only | Remove apps you don't use; revoke single connections on `/admin` |
 | T12 | **"Who wrote it" is faked** | Trailers and author name are written by the server; apps can't set the commit message; app names are cleaned of line breaks and shortened; names from DCR apps are marked unverified | Know the limits below |
 | T14 | Someone abuses the admin page | GitHub sign-in plus the same numeric user ID allowlist, re-checked on every request; signed 1-hour session cookie (`__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax`); every action only by POST with a per-session CSRF token and a same-origin check; never cached or framed. Since 0.2.0 it can also grant (writes, admin), so the same protections now guard more | Sign out on shared computers |
@@ -61,7 +61,7 @@ Grant-User: <your numeric GitHub user ID>
 Tool: inbox_append | commit_edit
 ```
 
-and the commit's author name is the app's name (the committer is the token's owner, you).
+and the commit's author is the app's name with a `.invalid` address made from its domain, for example `Claude Code <claude.ai@one-vault-mcp.invalid>` (GitHub accepts it; checked live 2026-12-09). The committer is the token's owner, you.
 
 What it tells you: **which app** wrote it, and through whose sign-in. What it doesn't: which model, which conversation, or which of your devices. Anyone who can push to your repo directly (you, or someone with a leaked token) can write fake trailers, so trust them only for commits made through the server.
 

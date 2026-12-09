@@ -1,23 +1,28 @@
 # Setup guide
 
-> **v0.2.0, pre-1.0.** Read-only by default. Deployed and tested read-only with Claude Code on Cloudflare Workers Free on 2026-12-09. Writes, the admin AI and other clients are not yet tested against a real deployment, so commands and screens may still change. Placeholders: `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`.
+> **v0.2.x, pre-1.0.** Read-only by default. **Tested live** on Cloudflare Workers Free on 2026-12-09 with Claude Code: read-only tools, writes (`inbox_append`, `begin_edit`/`commit_edit`) and `/admin`. **Still untested on a real deployment:** claude.ai, ChatGPT, Cursor, the MCP admin role (`ENABLE_MCP_ADMIN`), and how fast a revoke reaches every Cloudflare location. Commands and screens may still change. Placeholders: `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`, `<your-github-user>`.
 
-This guide takes you from zero to every AI app reading your own private vault, and, if you want, one or more apps writing to it. Each step says **what** to do, **why**, and **how to check** it worked.
+This guide takes you from zero to Claude Code reading your own private vault, then other AI apps, and, if you want, one or more apps writing to it. The steps are in the order that worked in the live test. Each step says **what** to do, **why**, and **how to check** it worked.
+
+Your Worker URL is written `https://<worker>.<subdomain>.workers.dev` below (`<worker-url>` for short).
 
 Contents
 
 - [Set up with an AI coding agent (optional)](#set-up-with-an-ai-coding-agent-optional)
 0. [What you need](#0-what-you-need)
-1. [Prepare your vault](#1-prepare-your-vault)
-2. [Create the GitHub token](#2-create-the-github-token)
-3. [Deploy the server](#3-deploy-the-server)
-4. [Check it works](#4-check-it-works)
-5. [Connect your AI clients](#5-connect-your-ai-clients)
-6. [Make your AI actually use the vault](#6-make-your-ai-actually-use-the-vault)
-7. [Turn on writes (optional)](#7-turn-on-writes-optional)
-8. [Maintenance](#8-maintenance)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Uninstall](#10-uninstall)
+1. [Create your vault repo](#1-create-your-vault-repo)
+2. [Create the KV namespace and deploy the Worker](#2-create-the-kv-namespace-and-deploy-the-worker)
+3. [Find your GitHub user ID](#3-find-your-github-user-id)
+4. [Create the GitHub OAuth App](#4-create-the-github-oauth-app)
+5. [Create the GitHub token](#5-create-the-github-token)
+6. [Set every setting, then open /admin](#6-set-every-setting-then-open-admin)
+7. [Connect Claude Code and test (read-only)](#7-connect-claude-code-and-test-read-only)
+8. [Connect other AI apps](#8-connect-other-ai-apps)
+9. [Make your AI actually use the vault](#9-make-your-ai-actually-use-the-vault)
+10. [Turn on writes (optional)](#10-turn-on-writes-optional)
+11. [Maintenance](#11-maintenance)
+12. [Troubleshooting](#12-troubleshooting)
+13. [Uninstall](#13-uninstall)
 
 ## Set up with an AI coding agent (optional)
 
@@ -25,11 +30,12 @@ Want an AI assistant (for example Claude Code or ChatGPT) to walk you through th
 
 The short version:
 
-- **The AI can:** explain each step, clone and install the code, create the KV namespace and fill in `wrangler.jsonc`, deploy (after asking you), run the checks in [step 4](#4-check-it-works), and add the server to Claude Code.
-- **Only you can:** create accounts and turn on two-factor authentication; create the fine-grained token ([step 2](#2-create-the-github-token)) and the OAuth App ([step 3.3](#33-create-a-github-oauth-app-for-signing-in)); approve sign-ins in your browser; add the server in apps like claude.ai or ChatGPT; decide which connections may write.
+- **The AI can:** explain each step, clone and install the code, create the KV namespace and fill in `wrangler.jsonc`, deploy (after asking you), run the `curl` checks, and add the server to Claude Code.
+- **Only you can:** create accounts and turn on two-factor authentication; create the OAuth App ([step 4](#4-create-the-github-oauth-app)) and the fine-grained token ([step 5](#5-create-the-github-token)); approve sign-ins in your browser; add the server in apps like claude.ai or ChatGPT; decide which connections may write.
 - **Type every secret yourself.** When `wrangler secret put` asks for a value, type or paste it in your own terminal, or set it in the Cloudflare dashboard. Never paste a token, client secret or key into an AI chat.
 - **Keep real secrets out of reach:** the agent can read files on your computer. Put only test values in `.dev.vars`; set production secrets with `wrangler secret put` only.
-- **After the agent is done:** go through the [security checklist](#45-security-checklist) yourself. You are responsible for what runs under your accounts.
+- **Test through the vault tools only.** When the AI tests the server, it must use the vault's MCP tools (`list_skills`, `read_note`, ...), never read your local vault folder or other local files. Otherwise a "passing" test may have read your disk, not the server.
+- **After the agent is done:** go through the [security checklist](#75-security-checklist) yourself. You are responsible for what runs under your accounts.
 
 ## 0. What you need
 
@@ -37,15 +43,18 @@ The short version:
 - A Cloudflare account. The **Free** plan is enough.
 - Node.js 22 or newer, and Git, on your computer.
 - Python (for `pre-commit`) and `gitleaks`, for secret scanning ([vault guide](vault-guide.md#protect-your-secrets)).
+- For the first connection: Claude Code (it needs a paid Claude plan or API access to *use* tools). Any other client in [step 8](#8-connect-other-ai-apps) works too, but Claude Code is the one tested live.
 - Optional: Obsidian.
 
 **Cost:** nothing on the free plans. Workers Free allows 100,000 requests per day (resetting at 00:00 UTC). If you go over, the server stops answering until the reset; you are never charged.
 
-**AI apps:** whether you can add a custom MCP server depends on the app and your plan with it. See [step 5](#5-connect-your-ai-clients).
+## 1. Create your vault repo
 
-## 1. Prepare your vault
+Follow [docs/vault-guide.md](vault-guide.md). The quickest way: open `https://github.com/<owner>/one-vault-template`, click **Use this template** → **Create a new repository**, and choose **Private**.
 
-Follow [docs/vault-guide.md](vault-guide.md). Before continuing, you should have:
+> No **Use this template** button? The template's owner must tick **Settings → General → Template repository** on that repo. If you forked the template, tick it on your fork, or create your vault from it some other way (see [the vault guide](vault-guide.md#2-create-your-vault)).
+
+Before continuing, you should have:
 
 - [ ] A **private** GitHub repo with `skills/` and `notes/` folders (and `inbox/` if you'll use writes)
 - [ ] `skills/_index.json` generated by the `skills-index` workflow
@@ -54,35 +63,25 @@ Follow [docs/vault-guide.md](vault-guide.md). Before continuing, you should have
 
 **Why secret protection comes first:** once the server is connected, every note in the allowed folders can be read by an AI and sent to its company. GitHub doesn't scan private repos for leaked keys on the Free plan, so the template's gitleaks setup is your only automatic check.
 
-## 2. Create the GitHub token
+**Use a test vault first.** A fresh copy of the template has only fake notes. Connect your real notes once everything works.
 
-The server reads (and, if you turn on writes, writes) your vault with a fine-grained personal access token. It is separate from the account you sign in with.
+## 2. Create the KV namespace and deploy the Worker
 
-1. GitHub → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
-2. **Expiration:** set a date (for example 90 days). Put a reminder in your calendar.
-3. **Repository access:** *Only select repositories* → your vault repo only.
-4. **Repository permissions:**
-   - **Contents:** *Read-only* if you only want AI to read. *Read and write* if you will turn on writes ([step 7](#7-turn-on-writes-optional)). You can start read-only and replace the token later.
-   - **Metadata:** *Read-only* (GitHub selects this automatically).
-   - **Everything else: No access.** In particular leave **Workflows** and **Administration** at *No access*: without them a leaked token can't change your workflows or make your repo public.
-5. Generate it and copy it. You'll paste it in step 3 and won't see it again.
+You deploy first, with no secrets yet, so you know the Worker URL. The OAuth App in step 4 needs it.
 
-**Why so narrow:** if the token leaks, it can only touch one repo, only until it expires. A read-and-write token is more dangerous: it can change any file and rewrite history. Read [What the GitHub token can do](threat-model.md#what-the-github-token-can-do).
-
-> A fine-grained token can't be limited to folders. That's why the server enforces the folder rules itself, and why truly sensitive notes belong in another repo or a password manager.
-
-## 3. Deploy the server
-
-### 3.1 Get the code
+### 2.1 Get the code
 
 ```bash
 git clone https://github.com/<owner>/one-vault-mcp.git
 cd one-vault-mcp
-npm install
+npm ci
+npm test
 npx wrangler login
 ```
 
-### 3.2 Create the storage for sign-in
+`npm test` should end with every test passed. `npx wrangler whoami` should show your Cloudflare account.
+
+### 2.2 Create the storage for sign-in
 
 The server stores OAuth sign-in grants in Workers KV. It never stores note content there.
 
@@ -90,115 +89,174 @@ The server stores OAuth sign-in grants in Workers KV. It never stores note conte
 npx wrangler kv namespace create OAUTH_KV
 ```
 
-Paste the printed `id` into `wrangler.jsonc` where it says `<your-OAUTH_KV-namespace-id>`. That ID is not a secret. Leave the `compatibility_flags` (`global_fetch_strictly_public`, `nodejs_compat`) as they are; sign-in and the MCP handler need them. The ID is yours: don't push this change to a public repo.
+Paste the printed `id` into `wrangler.jsonc` where it says `<your-OAUTH_KV-namespace-id>`. That ID is not a secret, but it's yours: don't push this change to a public repo. Leave the rest of `wrangler.jsonc` as it is: the `compatibility_flags` (`global_fetch_strictly_public`, `nodejs_compat`) are needed by sign-in and the MCP handler, and `observability.redact_query_string: true` keeps one-time sign-in codes out of Cloudflare's logs ([Logs](#logs-and-privacy)).
 
-### 3.3 Create a GitHub OAuth App (for signing in)
-
-This is how you prove to the server that it's you. It does **not** give the server access to your repos: the server asks GitHub for no permissions, reads only your user ID, and throws GitHub's sign-in token away.
-
-1. GitHub → **Settings** → **Developer settings** → **OAuth Apps** → **New OAuth App**.
-2. **Homepage URL:** `https://<worker>.<subdomain>.workers.dev`
-3. **Authorization callback URL:** `https://<worker>.<subdomain>.workers.dev/callback`. After creating the app, also add `https://<worker>.<subdomain>.workers.dev/admin/callback` (used by the [admin page](#admin-page)). Leave wildcard matching off.
-4. Create it, then **Generate a new client secret**. Copy the client ID and secret.
-
-You don't know your Worker URL yet? It is `https://<worker-name>.<your-workers-subdomain>.workers.dev`: the name in `wrangler.jsonc` and the subdomain shown in the Cloudflare dashboard under Workers. Or deploy once (3.5) and read it.
-
-For local development, create a **second** OAuth App with `http://localhost:8788`, `http://localhost:8788/callback` and `http://localhost:8788/admin/callback`. Never reuse the production app locally.
-
-### 3.4 Set the secrets
-
-Each command prompts you to paste a value. Run them in your own terminal, not through an AI chat. Values are stored encrypted by Cloudflare and never appear in your code. You can also add them in the Cloudflare dashboard: **Workers & Pages** → your Worker → **Settings** → **Variables and Secrets** → **Add** → type **Secret**. A changed secret applies on the next request; no redeploy needed.
-
-```bash
-npx wrangler secret put GITHUB_TOKEN             # token from step 2
-npx wrangler secret put VAULT_REPO               # <your-name>/<your-vault-repo>
-npx wrangler secret put GITHUB_CLIENT_ID         # OAuth App, step 3.3
-npx wrangler secret put GITHUB_CLIENT_SECRET     # OAuth App, step 3.3
-npx wrangler secret put ALLOWED_GITHUB_USER_IDS  # your numeric GitHub user ID, e.g. 583231
-npx wrangler secret put ALLOWED_CLIENT_DOMAINS   # domains of the AI apps you'll connect (step 5)
-```
-
-Optional (defaults in [configuration.md](configuration.md)): `VAULT_ALLOWED_PREFIXES`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_DCR`. Leave writes off for now.
-
-**Find your user ID:** open `https://api.github.com/users/<your-username>` and copy the number in `"id"`. The allowlist uses IDs because usernames can be changed, and an old username can be registered by someone else.
-
-**App domains:** you may not know them yet. That's fine: when an app that isn't allowed tries to connect, the server shows its domain on a refusal page ([step 5](#5-connect-your-ai-clients)). Add it then.
-
-**Why `VAULT_REPO` is a secret:** if you fork this project publicly, anything in `wrangler.jsonc` is public. Keep your repo name out of it.
-
-### 3.5 Deploy
+### 2.3 Deploy
 
 ```bash
 npx wrangler deploy
 ```
 
-Note the URL it prints. Your MCP endpoint is:
+On your first Worker, wrangler asks you to pick a `workers.dev` subdomain. Note the URL it prints: `https://<worker>.<subdomain>.workers.dev`. Your MCP endpoint is `<worker-url>/mcp`.
 
-```
-https://<worker>.<subdomain>.workers.dev/mcp
-```
-
-You can deploy once before setting the secrets, to learn the URL for the OAuth App. Until `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are set, `/admin` answers `500`; `/mcp` answers `401` either way.
-
-## 4. Check it works
-
-### 4.1 Sign in and call the tools
+**Check:**
 
 ```bash
-npx @modelcontextprotocol/inspector
+curl -i https://<worker>.<subdomain>.workers.dev/
+curl -i https://<worker>.<subdomain>.workers.dev/mcp
 ```
 
-1. Transport: **Streamable HTTP**. URL: your `/mcp` endpoint.
-2. Connect. A browser window opens with this server's **consent page**: check the app name, its domain and where access will be sent, then approve. GitHub sign-in follows. (If the inspector's domain is refused, add it to `ALLOWED_CLIENT_DOMAINS` while testing, and remove it afterwards.)
-3. Call `list_skills`. You should see your skills.
-4. Call `get_skill` with one of the names, `read_note` with a note path (the result includes a `sha`), and `search_notes` with a word you know is in a note. With the template's example notes, `search_notes` for `fake` should find `notes/example-note.md` with `partial: false`.
-5. The write tools (`inbox_append`, `begin_edit`, `commit_edit`) must **not** be listed, since writes are off.
+- `/` answers `503` with a **Setup incomplete** page that lists the settings still missing (names only, never values). That's expected until [step 6](#6-set-every-setting-then-open-admin).
+- `/mcp` answers `401 Unauthorized`. That's good: strangers are refused.
 
-### 4.2 Check that strangers are refused
+## 3. Find your GitHub user ID
+
+`ALLOWED_GITHUB_USER_IDS` takes your **numeric** user ID, not your username. Usernames can be renamed, and an old one can be registered by someone else; the number never changes.
+
+Easiest way: open this in your browser (no sign-in needed):
+
+```
+https://api.github.com/users/<your-github-user>
+```
+
+Copy the number after `"id":` near the top, for example `"id": 583231` → `583231`. Not the `"login"`, and not `"node_id"`.
+
+## 4. Create the GitHub OAuth App
+
+This is how you prove to the server that it's you, when an app connects and when you open `/admin`. It does **not** give the server access to your repos: the server asks GitHub for no scopes, uses GitHub's sign-in token once to read your user ID, and throws it away.
+
+1. GitHub → **Settings** → **Developer settings** → **OAuth Apps** → **New OAuth App**.
+2. **Application name:** for example `one-vault-mcp`.
+3. **Homepage URL:** `https://<worker>.<subdomain>.workers.dev`
+4. **Authorization callback URL:** `https://<worker>.<subdomain>.workers.dev/callback`
+5. Click **Add callback URL** and add `https://<worker>.<subdomain>.workers.dev/admin/callback`.
+6. For **both** URLs: exact URL, `https`, no trailing slash, and **wildcard matching off**.
+7. **Register application**, then **Generate a new client secret**. Copy the **Client ID** and the **client secret** (shown once). You'll set them in step 6.
+
+**You need both callback URLs.** `/callback` is used when an AI app connects; `/admin/callback` is used by the [admin page](#admin-page). With only `/callback`, AI apps connect fine, but signing in to `/admin` stops on a GitHub page saying **"Be careful! The redirect_uri is not associated with this application."** Fix: edit the OAuth App and add `/admin/callback` as a second callback URL.
+
+Notes:
+
+- GitHub may call these fields **callback URLs** or **redirect URIs**. They are the same thing. OAuth Apps accept up to 10 since August 2026 ([GitHub changelog, 2026-08-14](https://github.blog/changelog/2026-08-14-multiple-redirect-uris-and-token-refresh-for-oauth-apps/)). GitHub also says that an app with a **single** callback URL has had wildcard matching on by default; check it's off.
+- **Expire user access tokens** (on by default for new OAuth Apps): leaving it on is fine. The server uses GitHub's user token once, right after sign-in, to read your user ID (`GET /user`), and never stores or refreshes it (`src/auth/github-login.ts`). Turning it off changes nothing for this server.
+- The order of steps 3–5 doesn't matter, as long as every setting exists before the check in step 6.
+- For local development, create a **second** OAuth App with `http://localhost:8788`, `http://localhost:8788/callback` and `http://localhost:8788/admin/callback`. Never reuse the production app locally.
+
+## 5. Create the GitHub token
+
+The server reads (and, if you turn on writes, writes) your vault with a fine-grained personal access token. It is separate from the OAuth App you sign in with.
+
+1. GitHub → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+2. **Token name:** for example `one-vault-mcp`. **Expiration:** set a date (for example 90 days) and put a reminder in your calendar.
+3. **Repository access:** *Only select repositories* → your vault repo only.
+4. **Repository permissions:**
+   - **Contents:** *Read-only*. Change it to *Read and write* only when you turn on writes ([step 10](#10-turn-on-writes-optional)).
+   - **Metadata:** *Read-only* (GitHub selects this automatically).
+   - **Everything else: No access.** In particular leave **Workflows** and **Administration** at *No access*: without them a leaked token can't change your workflows or make your repo public.
+5. **Generate token** and copy it. GitHub shows it once.
+
+**You can change permissions later without a new token:** open the token → **Edit** → change **Contents** → **Save**. The token value stays the same, so there's nothing to paste into Cloudflare again.
+
+**Why so narrow:** if the token leaks, it can only touch one repo, only until it expires. A read-and-write token is more dangerous: it can change any file and rewrite history. Read [What the GitHub token can do](threat-model.md#what-the-github-token-can-do).
+
+> A fine-grained token can't be limited to folders. That's why the server enforces the folder rules itself, and why truly sensitive notes belong in another repo or a password manager.
+
+## 6. Set every setting, then open /admin
+
+Set **all** of these before you open `/admin` or connect an app. Until they exist, the sign-in pages (`/`, `/admin`, `/authorize`, `/callback`) answer **Setup incomplete** and name what's missing.
+
+Each command prompts you to paste a value. Run them in your own terminal, not through an AI chat. Values are stored encrypted by Cloudflare and never appear in your code.
+
+```bash
+npx wrangler secret put GITHUB_CLIENT_ID         # OAuth App, step 4
+npx wrangler secret put GITHUB_CLIENT_SECRET     # OAuth App, step 4
+npx wrangler secret put GITHUB_TOKEN             # token, step 5
+npx wrangler secret put VAULT_REPO               # <your-github-user>/<your-vault-repo>  (no https://, no .git)
+npx wrangler secret put ALLOWED_GITHUB_USER_IDS  # the number from step 3
+npx wrangler secret put ALLOWED_CLIENT_DOMAINS   # claude.ai   (for Claude Code; add more in step 8)
+```
+
+Or in the Cloudflare dashboard: **Workers & Pages** → your Worker → **Settings** → **Variables and Secrets** → **Add** → type **Secret** → name and value → **Deploy**. A changed secret applies on the next request; no `wrangler deploy` needed.
+
+Optional settings (defaults in [configuration.md](configuration.md)): `VAULT_ALLOWED_PREFIXES`, `ENABLE_WRITES`, `WRITE_CLIENTS`, `ENABLE_MCP_ADMIN`, `BOOTSTRAP_ADMIN_CLIENTS`, `ENABLE_DCR`. Leave them unset for now: the server is read-only.
+
+**Why `VAULT_REPO` is a secret:** if you fork this project publicly, anything in `wrangler.jsonc` is public. Keep your repo name out of it.
+
+**Check:**
+
+1. `npx wrangler secret list` shows all six names (names only, never values).
+2. `curl -i <worker-url>/` answers `200` with a short "Vault MCP server" page. Still `503`? The page lists what's missing.
+3. Open `<worker-url>/admin` in your browser → **Sign in with GitHub** → approve the OAuth App. You should see **Vault server admin** with "No connected apps."
+
+## 7. Connect Claude Code and test (read-only)
+
+### 7.1 Connect
+
+```bash
+claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp
+```
+
+Start Claude Code, type `/mcp`, select `vault`, and choose to authenticate (or run `claude mcp login vault`). In the browser:
+
+1. The server's **consent page** opens. Check the app name (Claude Code) and its domain (`claude.ai`). Approve only because you just started this yourself.
+2. GitHub asks you to authorize the OAuth App. Approve.
+3. A **Connected: Claude Code (read-only)** page appears. Go back to Claude Code.
+
+**Check:** `/mcp` in Claude Code shows `vault` connected. On `/admin`, one connection appears, and it can't write.
+
+Claude Code details: domain for `ALLOWED_CLIENT_DOMAINS` is `claude.ai`; its client ID (for `WRITE_CLIENTS` / `BOOTSTRAP_ADMIN_CLIENTS`) is `https://claude.ai/oauth/claude-code-client-metadata`; its redirect is `http://localhost:<random port>/callback` (set `MCP_OAUTH_CALLBACK_PORT` to fix the port).
+
+### 7.2 Read-only test checklist
+
+Ask Claude Code each of these. Tell it to use **only the vault MCP tools**, not local files.
+
+| Ask | Expected |
+|---|---|
+| "List the skills in my vault." | `list_skills` returns your skills (2 examples in the template). |
+| "Get the skill example-email-reply." | `get_skill` returns the full text. |
+| "Read notes/example-note.md." | `read_note` returns the text plus a `sha`. |
+| "Search my vault for 'fake'." | `search_notes` finds `notes/example-note.md` by its **content**, with `partial: false`. |
+| "Read private/README.md." | Refused with `forbidden_path`. |
+| "Which vault tools do you have?" | Only the 5 read tools: `list_skills`, `get_skill`, `search_notes`, `list_notes`, `read_note`. No `inbox_append`, `begin_edit`, `commit_edit`. |
+
+Prefer a neutral client? `npx @modelcontextprotocol/inspector` (transport **Streamable HTTP**, your `/mcp` URL) runs the same tools; add its domain to `ALLOWED_CLIENT_DOMAINS` only while testing.
+
+### 7.3 Check that strangers are refused
 
 ```bash
 curl -i https://<worker>.<subdomain>.workers.dev/mcp
 ```
 
-You should get `401 Unauthorized`. Anything else: stop and check [troubleshooting](#9-troubleshooting).
+You should get `401 Unauthorized`. Anything else: stop and check [troubleshooting](#12-troubleshooting).
 
-Also open `https://<worker>.<subdomain>.workers.dev/admin`: it should answer `200` and offer GitHub sign-in.
+### 7.4 Check the folder rules
 
-### 4.3 Check the folder rules
+With `read_note`, each of these **must fail**: `../README.md`, `/etc/passwd`, `.obsidian/app.json`, `private/README.md`, `.github/workflows/secret-scan.yml`, and any file outside the allowed folders. Also: `get_skill` with `../x` or `Foo/Bar` fails; `list_notes` with `dir` set to `../` or `private` fails; `search_notes` for a word that only appears in `private/README.md` returns nothing.
 
-In the inspector, try `read_note` with each of these. **All must fail:**
-
-- `../README.md`
-- `/etc/passwd`
-- `.obsidian/app.json`
-- `private/README.md`
-- `.github/workflows/secret-scan.yml`
-- any file outside the allowed folders
-
-Also check: `get_skill` with `../x` or `Foo/Bar` fails; `list_notes` with `dir` set to `../` or `private` fails; `search_notes` for a word that only appears in `private/README.md` returns nothing.
-
-### 4.4 Check writes (only after step 7)
-
-See [7.4 Test writes](#74-test-writes).
-
-### 4.5 Security checklist
+### 7.5 Security checklist
 
 - [ ] GitHub two-factor authentication is on
 - [ ] Vault repo is private
 - [ ] Secret protection on: hook installed, full history scan clean, `secret-scan` green ([guide](vault-guide.md#protect-your-secrets))
 - [ ] Token: one repo, has an expiry date, *Workflows* and *Administration* at *No access*; *Contents: Read-only* unless writes are on
+- [ ] OAuth App: exactly two callback URLs (`/callback`, `/admin/callback`), wildcard matching off on both
 - [ ] `ALLOWED_GITHUB_USER_IDS` contains only your own ID
 - [ ] `ALLOWED_CLIENT_DOMAINS` lists only apps you use; `ENABLE_DCR` is off
 - [ ] Nothing sensitive under the allowed folders
-- [ ] Unsigned requests get `401` (4.2)
-- [ ] Folder-rule tests all fail (4.3)
-- [ ] If writes are on: only the connections you meant to approve can write (check `/admin`), and the write tests pass (7.4)
-- [ ] If admin tools are on: `BOOTSTRAP_ADMIN_CLIENTS` is one app that asks before each tool call; that app does not auto-allow the admin tools (7.5)
-- [ ] Worker logs (Cloudflare dashboard → your Worker → Logs) show tool names and paths, never note content or tokens
+- [ ] Unsigned requests get `401` (7.3)
+- [ ] Folder-rule tests all fail (7.4)
+- [ ] `wrangler.jsonc` still has `"redact_query_string": true`
+- [ ] If writes are on: only the connections you meant to approve can write (check `/admin`), and the write tests pass (10.4)
+- [ ] If admin tools are on: `BOOTSTRAP_ADMIN_CLIENTS` is one app that asks before each tool call; that app does not auto-allow the admin tools (10.5)
+- [ ] Worker logs (Cloudflare dashboard → your Worker → **Observability** / **Logs**) show tool names and paths, never note content, tokens, or `code=` values
 
-## 5. Connect your AI clients
+### Logs and privacy
 
-Each AI app signs in separately through OAuth, so you can remove one without affecting the others.
+The server's own log lines hold only time, user ID, app ID, tool, path, `sha` and result, and any `code`, `state` or token parameter is replaced with `REDACTED` before writing. Separately, Cloudflare's Workers Logs record each request's URL. GitHub sends the one-time sign-in `code` and `state` in the query string of `/callback` and `/admin/callback`, so `wrangler.jsonc` sets `observability.redact_query_string: true` (Wrangler 4.128 or newer), which makes Cloudflare drop query strings from its logs (added after the 2026-12-09 live test; check your own Worker's logs once after deploying). The code is single-use and short-lived, but it shouldn't sit in logs. If you turned that setting off, or deployed a version from before 2026-12-09, old log entries may still show such codes; they are already used and expired.
+
+## 8. Connect other AI apps
+
+Each AI app signs in separately through OAuth, so you can remove one without affecting the others. Connect them only after [step 7](#7-connect-claude-code-and-test-read-only) works, and run the same read-only checklist in each.
 
 **First connection of a new app:** if its domain isn't in `ALLOWED_CLIENT_DOMAINS`, the server shows a page naming the domain and stops. If you just started connecting that app yourself, add the domain (`npx wrangler secret put ALLOWED_CLIENT_DOMAINS` with the full new list) and connect again. Otherwise, ignore it: someone else tried.
 
@@ -208,17 +266,13 @@ Support for custom MCP servers changes often and depends on your plan with each 
 
 ### Claude Code
 
-```bash
-claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp
-```
-
-Then run `/mcp` inside Claude Code (or `claude mcp login vault`) and sign in. Claude Code needs a paid Claude plan or API access to *use* tools; signing in to the server itself does not. Claude Code is the suggested first app for writes ([step 7](#7-turn-on-writes-optional)).
+See [step 7](#7-connect-claude-code-and-test-read-only). Claude Code is also the suggested first app for writes ([step 10](#10-turn-on-writes-optional)).
 
 - Domain for `ALLOWED_CLIENT_DOMAINS`: `claude.ai`
 - Client ID (for `BOOTSTRAP_ADMIN_CLIENTS` / `WRITE_CLIENTS`): `https://claude.ai/oauth/claude-code-client-metadata`
 - Redirect: `http://localhost:<random port>/callback` (set `MCP_OAUTH_CALLBACK_PORT` to fix the port)
 
-*Last verified: 2026-12-09 against a deployed Worker on the Free plan, read-only (sign-in, consent page, all five read tools, `private/` refused, no write tools listed). Writes and admin tools not yet verified live.*
+*Last verified: 2026-12-09 against a deployed Worker on the Free plan: sign-in, consent page, all five read tools, `private/` refused, no write tools while read-only; after approval on `/admin` and a reconnect, `inbox_append`, `begin_edit` and `commit_edit` (including the stale-`sha` conflict and `private/` refusal). Admin tools not yet verified live.*
 
 ### claude.ai, Claude Desktop and mobile
 
@@ -268,7 +322,7 @@ An important app that only supports dynamic client registration? You can set `EN
 
 Tested another client? Please open a pull request adding it here.
 
-## 6. Make your AI actually use the vault
+## 9. Make your AI actually use the vault
 
 An AI only reads your vault when it decides to call a tool. Tell it to.
 
@@ -293,7 +347,7 @@ call begin_edit again and redo the change on the new version.
 
 Then test each skill on at least two apps. If an app follows it differently, make the skill more explicit (steps, examples, output format, what not to do).
 
-## 7. Turn on writes (optional)
+## 10. Turn on writes (optional)
 
 Writes are **off by default**. With them on, the apps you choose can:
 
@@ -304,49 +358,59 @@ They can never write `skills/`, `.github/`, `private/` or anything else, and not
 
 Read [threat-model.md](threat-model.md) first. The main costs: your token can now change your vault, and a tricked AI could write misleading notes (you'd undo them with git).
 
-### 7.1 Give the token write access
+### 10.1 Give the token write access
 
-Create a new token as in [step 2](#2-create-the-github-token) with **Contents: Read and write** (still one repo, still no *Workflows* or *Administration*), then:
+Open your fine-grained token on GitHub → **Edit** → **Repository permissions** → **Contents: Read and write** → **Save**. Still one repo, still no *Workflows* or *Administration*.
 
-```bash
-npx wrangler secret put GITHUB_TOKEN
-```
-
-Delete the old read-only token on GitHub.
-
-### 7.2 Turn writes on
-
-```bash
-npx wrangler secret put ENABLE_WRITES    # true
-```
+The token value doesn't change when you edit its permissions, so `GITHUB_TOKEN` in Cloudflare stays as it is. (If you prefer a fresh token instead, create one as in [step 5](#5-create-the-github-token), run `npx wrangler secret put GITHUB_TOKEN`, and delete the old one.)
 
 Make sure `inbox/` exists in your vault (the template has `inbox/README.md`).
 
-Optional: `WRITE_CLIENTS` is a ceiling. If you set it (comma-separated client IDs), only those apps can ever be approved, and any other app loses write at once. Leave it empty to decide per connection.
+### 10.2 Turn writes on
 
-### 7.3 Allow writes for one connection
+```bash
+npx wrangler secret put ENABLE_WRITES    # true
+npx wrangler secret put WRITE_CLIENTS    # https://claude.ai/oauth/claude-code-client-metadata
+```
 
-Every connection starts **read-only**, including after a reconnect (a reconnect makes a new connection; the old one keeps its rights until you revoke it). Start with one app you use directly and can watch, such as Claude Code. Two ways to allow writes:
+`WRITE_CLIENTS` is an optional ceiling: when set (comma-separated client IDs, exact match), only those apps can ever be approved, and any other app loses write at once. Setting it to Claude Code's client ID while you start out keeps every other app read-only whatever happens on `/admin`. Leave it empty to decide per connection.
 
-- **On `/admin`** (always available): find the connection and press **Allow writes**. This is the only way when `ENABLE_MCP_ADMIN` is off, and the way to approve your admin app itself.
-- **Through your admin AI** (only with [7.5](#75-admin-ai-optional)): when you connect the new app, after GitHub sign-in you see a page with a one-time code such as `K7QM-3XRD`. Tell your admin AI: *"Approve write access for &lt;app&gt; with code K7QM-3XRD."* It calls `list_grants`, then `approve_write`. Then press **Continue to the app** within a few minutes. The code works once, only for that connection, and expires after 24 hours; five wrong tries void it.
+### 10.3 Allow writes for one connection
 
-After approval, the app may need to reconnect or reload its tools before `inbox_append`, `begin_edit` and `commit_edit` appear.
+Every connection starts **read-only**, including after a reconnect (a reconnect makes a new connection; the old one keeps its rights until you revoke it). The tested flow, with Claude Code:
+
+1. Open `<worker-url>/admin` and sign in.
+2. Find the **Claude Code** connection and press **Allow writes**. "Can write" turns to **Yes**.
+3. **In Claude Code, reconnect:** type `/mcp` → select `vault` → **Reconnect** (or quit and restart Claude Code). Claude Code keeps its old tool list until then and shows only the 5 read tools.
+4. Ask "Which vault tools do you have?". You should now see `inbox_append`, `begin_edit` and `commit_edit` as well.
+
+The other way to approve, through an admin AI, needs [10.5](#105-admin-ai-optional): when you connect a new app, after GitHub sign-in you see a page with a one-time code such as `K7QM-3XRD`. Tell your admin AI: *"Approve write access for &lt;app&gt; with code K7QM-3XRD."* It calls `list_grants`, then `approve_write`. Then press **Continue to the app** within a few minutes. The code works once, only for that connection, and expires after 24 hours; five wrong tries void it. (Not yet tested on a real deployment.)
 
 To make a connection read-only again: **Remove writes** on `/admin`. To stop all writes at once: `ENABLE_WRITES=false`.
 
-### 7.4 Test writes
+### 10.4 Test writes
 
-With the write-enabled connection (or the inspector, while testing):
+With the write-enabled connection. Use a test note, and tell the AI to use only the vault tools. The first four rows passed in the 2026-12-09 live test; the others are covered by the automated tests and worth repeating on your own server:
 
-1. `inbox_append` with a short text → a new file appears in `inbox/` on GitHub.
-2. `begin_edit` on a test note in `notes/`, then `commit_edit` with a small change and the `sha` → the change appears on GitHub.
-3. `commit_edit` again with the **old** `sha` → refused as changed.
-4. These must all fail: `commit_edit` on `skills/<any>.md`; `commit_edit` on a path in `notes/` that doesn't exist; content containing a fake key such as `ghp_` followed by 36 letters.
-5. In your vault: `git pull`, then `git log -3` shows the app as author and the `Written-by`, `Client-Id`, `Grant-User`, `Tool` lines.
-6. A connection you did **not** approve still doesn't list the write tools.
+| Test | Expected |
+|---|---|
+| `inbox_append` with a short text | A new file in `inbox/` on GitHub, content exactly as sent. |
+| `begin_edit` on a note in `notes/`, then `commit_edit` with one added line and the `sha` | The line appears on GitHub; nothing else in the note changed. |
+| `commit_edit` again with the **old** `sha` | `{"error":"conflict", ...}`; nothing is written. |
+| `begin_edit` on `private/x.md` | `{"error":"forbidden_path","message":"This path is never writable."}` |
+| `commit_edit` on `skills/<any>.md`, or on a `notes/` path that doesn't exist | Refused. |
+| Content containing a fake key such as `ghp_` followed by 36 letters | Refused as a possible secret. |
+| A connection you did **not** approve | Still lists only the 5 read tools. |
 
-### 7.5 Admin AI (optional)
+Then look at the commits (on GitHub, or `git pull` and `git log -3 --format=fuller` in your vault):
+
+- **Author:** the app's name with a never-deliverable address, for example `Claude Code <claude.ai@one-vault-mcp.invalid>`. GitHub accepts this `.invalid` address (checked live on 2026-12-09).
+- **Committer:** the owner of the GitHub token (you).
+- **Message trailers:** `Written-by`, `Client-Id`, `Grant-User`, `Tool`.
+
+When you're done testing and don't need writes yet, set `ENABLE_WRITES` back to `false` and the token back to *Contents: Read-only*.
+
+### 10.5 Admin AI (optional)
 
 Read [Admin tools: read this first](../README.md#admin-tools-read-this-first). Then:
 
@@ -361,11 +425,11 @@ What the admin AI can do: list connections (`list_grants`), approve a pending wr
 
 Test it: connect a second app, ask the admin AI to approve it with a **wrong** code (refused, "4 attempts left"), then with the right one (approved). Check that a non-admin app doesn't list `list_grants`.
 
-## 8. Maintenance
+## 11. Maintenance
 
 | When | What |
 |---|---|
-| Before the token expires | Create a new token (step 2, same permissions), `npx wrangler secret put GITHUB_TOKEN`, then delete the old token. |
+| Before the token expires | Create a new token ([step 5](#5-create-the-github-token), same permissions), `npx wrangler secret put GITHUB_TOKEN`, then delete the old token. |
 | Every few months | `pre-commit autoupdate --freeze` in your vault; update the gitleaks version in `secret-scan.yml` if the template has a newer one. |
 | New release | Read [CHANGELOG.md](../CHANGELOG.md), `git pull`, `npm install`, `npx wrangler deploy`. |
 | Now and then | Check Worker logs for unexpected sign-ins; review what apps wrote (`git log` in your vault); remove apps you no longer use. |
@@ -402,29 +466,32 @@ If you think a token, key or sign-in was exposed, or an app wrote things it shou
 
 1. **Pause syncing** on your computers (Obsidian Git: turn off automatic commit-and-sync). Your local copy is your backup; don't let it pull damaged changes or push over evidence.
 2. **Revoke the GitHub token** (Settings → Developer settings → Fine-grained tokens). The server immediately loses access to your vault.
-3. **Rotate the sign-in secrets and cut off every app:** generate a new OAuth client secret and set `GITHUB_CLIENT_SECRET`; then delete the `OAUTH_KV` namespace and create a new one (step 3.2), put its ID in `wrangler.jsonc`, and redeploy. Every app must sign in again.
+3. **Rotate the sign-in secrets and cut off every app:** generate a new OAuth client secret and set `GITHUB_CLIENT_SECRET`; then delete the `OAUTH_KV` namespace and create a new one ([step 2.2](#22-create-the-storage-for-sign-in)), put its ID in `wrangler.jsonc`, and redeploy. Every app must sign in again.
 4. **Look at what happened:** Worker logs; your vault's history on GitHub compared with your local copy (`git fetch` then `git log origin/<branch>`, *without* pulling); commits without the server's trailers that you didn't make; changes to `.gitleaks.toml` or `.pre-commit-config.yaml`.
 5. **Repair:** undo an app's commits ([how](vault-guide.md#see-who-wrote-what-and-undo-it)). If history on GitHub was rewritten (force-pushed), restore it from your local copy with `git push --force-with-lease` after checking your copy is the good one.
 6. Create a new token and secrets, set them, redeploy, then turn syncing back on.
 7. If a key was committed to your vault, follow [If a key was committed](vault-guide.md#if-a-key-was-committed).
 
-## 9. Troubleshooting
+## 12. Troubleshooting
 
 | Problem | Likely cause and fix |
 |---|---|
 | `401` after signing in | Your GitHub user ID isn't in `ALLOWED_GITHUB_USER_IDS` (it's a number, not your username). |
 | "This app isn't allowed" page | Its domain isn't in `ALLOWED_CLIENT_DOMAINS`. Add it only if you started the connection. |
-| OAuth error or redirect loop | The callback URL in the OAuth App doesn't exactly match `https://<worker>.<subdomain>.workers.dev/callback`. |
+| OAuth error or redirect loop | A callback URL in the OAuth App doesn't exactly match `https://<worker>.<subdomain>.workers.dev/callback` or `.../admin/callback` (check `https`, typos, trailing slash). |
 | Sign-in fails for everyone until the next day | The daily KV write limit was used up, possibly by repeated sign-in attempts. It resets at 00:00 UTC; existing connections keep working until their tokens need refreshing. |
 | `list_skills` says the index is missing | The `skills-index` workflow hasn't run or failed. Check **Actions** in your vault repo. |
 | A note can't be found | It's outside `VAULT_ALLOWED_PREFIXES`, it isn't `.md`, it's a symlink, or it hasn't been pushed yet. |
 | Changes don't show up | The server reads GitHub, not your computer. Commit and push (Obsidian Git: check its last sync). |
 | `search_notes` finds nothing, or says `partial: true` | The server reads up to 300 notes itself (100 KB each, 1 MB in total). The rest is searched with GitHub's code search, which often returns nothing for private repos. See [Search](configuration.md#search). |
-| `/admin` answers `500` | `GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` isn't set. |
+| `/`, `/admin` or a sign-in page says **Setup incomplete** (`503`) | The page lists each missing or malformed setting by name. Set them ([step 6](#6-set-every-setting-then-open-admin)) and reload; no redeploy needed. Common mistakes: `VAULT_REPO` as a full URL (use `owner/name`), or your username in `ALLOWED_GITHUB_USER_IDS` (use the number from [step 3](#3-find-your-github-user-id)). |
+| `/admin` answers a bare `500` | Code from before 2026-12-09, which answered `500` until `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` were set. Set every setting in step 6, or update (`git pull`, `npm ci`, `npx wrangler deploy`) to get the **Setup incomplete** page. |
+| GitHub shows **"Be careful! The redirect_uri is not associated with this application."** when you sign in to `/admin` | The OAuth App has only `/callback`. Edit it on GitHub → **Add callback URL** → `https://<worker>.<subdomain>.workers.dev/admin/callback` (exact, wildcard off) → **Update application**. AI apps keep working; they use `/callback`. Same message when an app connects: `/callback` itself is missing or mistyped. |
+| `/admin` buttons say **"Cross-site request refused."** | Code from before 2026-12-09 (browsers send `Origin: null` on the page's own forms). Update and redeploy. If it persists, check you aren't opening `/admin` through another domain or a proxy. |
 | Every tool says "Unexpected server error" | Check the Worker logs. Make sure you deployed the latest code (`git pull`, `npm ci`, `npx wrangler deploy`). |
 | First request after a deploy is slow or uses more CPU | Normal start-up. In the 2026-12-09 test the first call used 27 ms of CPU and still succeeded; later calls used 6–8 ms (Free limit: 10 ms). |
 | Local `wrangler dev` tests fail oddly | Stale local data in `.wrangler/state` (or `test/e2e/.wrangler/state`). Stop `wrangler dev`, delete that folder, start again. |
-| An app doesn't show write tools | `ENABLE_WRITES` isn't `true`; this connection hasn't been approved (check `/admin`; a reconnect is a new, read-only connection); `WRITE_CLIENTS` is set and doesn't include it; or the app hasn't reloaded its tool list since the approval. |
+| An app doesn't show write tools | Most often the app hasn't reloaded its tool list since you pressed **Allow writes**: in Claude Code, `/mcp` → select the server → **Reconnect** (or restart it). Otherwise: `ENABLE_WRITES` isn't `true`; this connection hasn't been approved (check `/admin`; a sign-in from scratch is a new, read-only connection); or `WRITE_CLIENTS` is set and doesn't include its client ID. |
 | `approve_write` says "same app" or "your own connection" | By design: approve your admin app's own connections on `/admin`. |
 | `approve_write` says no pending request | The code expired (24 hours), was used, got five wrong tries, or the connection was revoked. Reconnect the app for a new code, or use `/admin`. |
 | `revoke_grant` says last admin | By design, so you can't lock yourself out. Use `/admin`. |
@@ -436,9 +503,9 @@ If you think a token, key or sign-in was exposed, or an app wrote things it shou
 | A commit is blocked locally | The secret scanner found something. See [When a commit is blocked](vault-guide.md#when-a-commit-is-blocked). |
 | `secret-scan` failed on GitHub | A possible key reached GitHub. Follow [If a key was committed](vault-guide.md#if-a-key-was-committed) now. |
 | Server stops answering for the rest of the day | Free plan daily request limit reached; it resets at 00:00 UTC. |
-| An app can't add the server | Check that app's plan supports custom MCP servers ([step 5](#5-connect-your-ai-clients)). |
+| An app can't add the server | Check that app's plan supports custom MCP servers ([step 8](#8-connect-other-ai-apps)). |
 
-## 10. Uninstall
+## 13. Uninstall
 
 1. Remove the connector from every AI app, and the vault instructions from `CLAUDE.md` and custom instructions.
 2. `npx wrangler delete` in the project folder.
