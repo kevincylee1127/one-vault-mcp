@@ -23,9 +23,11 @@ New to this? You can set it up step by step with an AI assistant such as Claude 
 
 - what you need first (free GitHub and Cloudflare accounts, Node.js 22 or newer)
 - a starter prompt to copy into your AI
-- small checkpoints, each with a command, a check, and common fixes
+- small checkpoints, each with who does it, the exact commands, how to verify, when to stop, and common errors
 
 The AI types and explains. You click the approve buttons and **type every secret yourself**. Never paste a token or key into an AI chat.
+
+AI assistants that open this repo start with **[AGENTS.md](AGENTS.md)**. It says what the project is, which guide to follow, and the rules the AI must keep.
 
 ## Why
 

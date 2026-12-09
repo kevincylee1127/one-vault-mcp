@@ -26,7 +26,7 @@ Contents
 
 ## Set up with an AI coding agent (optional)
 
-Want an AI assistant (for example Claude Code or ChatGPT) to walk you through this guide? Use **[ai-assisted-setup.md](ai-assisted-setup.md)**. It has a starter prompt to copy, and the same steps as small checkpoints, each with a check and common fixes.
+Want an AI assistant (for example Claude Code or ChatGPT) to walk you through this guide? Use **[ai-assisted-setup.md](ai-assisted-setup.md)**. It is written for the AI: hard rules it must follow, a starter prompt to copy, and the same steps as small checkpoints, each with who does it, how to verify it, and common errors. An AI that opens the repo finds it through [AGENTS.md](../AGENTS.md).
 
 The short version:
 
@@ -198,9 +198,9 @@ claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/m
 
 Start Claude Code, type `/mcp`, select `vault`, and choose to authenticate (or run `claude mcp login vault`). In the browser:
 
-1. The server's **consent page** opens. Check the app name (Claude Code) and its domain (`claude.ai`). Approve only because you just started this yourself.
+1. The server's **consent page** opens: **Allow Claude Code to read your vault?** Check the app name and its domain (`claude.ai`). Approve only because you just started this yourself.
 2. GitHub asks you to authorize the OAuth App. Approve.
-3. A **Connected: Claude Code (read-only)** page appears. Go back to Claude Code.
+3. The browser goes back to Claude Code. (The server's own **Connected: ... (read-only)** page, with a one-time code, appears only when `ENABLE_WRITES` and `ENABLE_MCP_ADMIN` are both `true`; see [10.3](#103-allow-writes-for-one-connection).)
 
 **Check:** `/mcp` in Claude Code shows `vault` connected. On `/admin`, one connection appears, and it can't write.
 
