@@ -1,6 +1,6 @@
 # Setup guide
 
-> **v0.2.x, pre-1.0.** Read-only by default. **Tested live** on Cloudflare Workers Free on 2026-12-09 with Claude Code: read-only tools, writes (`inbox_append`, `begin_edit`/`commit_edit`) and `/admin`. **Still untested on a real deployment:** claude.ai, ChatGPT, Cursor, the MCP admin role (`ENABLE_MCP_ADMIN`), and how fast a revoke reaches every Cloudflare location. Commands and screens may still change. Placeholders: `<owner>`, `<worker>`, `<subdomain>`, `<your-vault-repo>`, `<your-github-user>`.
+> **v0.2.x, pre-1.0.** Read-only by default. **Tested live** on Cloudflare Workers Free on 2026-12-09 with Claude Code: read-only tools, writes (`inbox_append`, `begin_edit`/`commit_edit`) and `/admin`. **Still untested on a real deployment:** claude.ai, ChatGPT, Cursor, the MCP admin role (`ENABLE_MCP_ADMIN`), and how fast a revoke reaches every Cloudflare location. Commands and screens may still change. Placeholders: `<worker>`, `<subdomain>`, `<your-vault-repo>`, `<your-github-user>`.
 
 This guide takes you from zero to Claude Code reading your own private vault, then other AI apps, and, if you want, one or more apps writing to it. The steps are in the order that worked in the live test. Each step says **what** to do, **why**, and **how to check** it worked.
 
@@ -50,7 +50,7 @@ The short version:
 
 ## 1. Create your vault repo
 
-Follow [docs/vault-guide.md](vault-guide.md). The quickest way: open `https://github.com/<owner>/one-vault-template`, click **Use this template** → **Create a new repository**, and choose **Private**.
+Follow [docs/vault-guide.md](vault-guide.md). The quickest way: open `https://github.com/kevincylee1127/one-vault-template`, click **Use this template** → **Create a new repository**, and choose **Private**.
 
 > No **Use this template** button? The template's owner must tick **Settings → General → Template repository** on that repo. If you forked the template, tick it on your fork, or create your vault from it some other way (see [the vault guide](vault-guide.md#2-create-your-vault)).
 
@@ -72,7 +72,7 @@ You deploy first, with no secrets yet, so you know the Worker URL. The OAuth App
 ### 2.1 Get the code
 
 ```bash
-git clone https://github.com/<owner>/one-vault-mcp.git
+git clone https://github.com/kevincylee1127/one-vault-mcp.git
 cd one-vault-mcp
 npm ci
 npm test

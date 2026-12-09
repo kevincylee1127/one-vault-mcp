@@ -1,6 +1,6 @@
 # one-vault-mcp
 
-> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code on 2026-12-09: read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`. Not yet tested live: claude.ai, ChatGPT, Cursor, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0. The project owner and links are placeholders.
+> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code on 2026-12-09: read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`. Not yet tested live: claude.ai, ChatGPT, Cursor, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0.
 
 One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
 
@@ -69,10 +69,10 @@ The admin tools change who can write to your vault. An AI that reads your notes 
 
 You need a GitHub account with two-factor authentication, a Cloudflare account (Free plan), Node.js 22 or newer, Git, and Python (for the `pre-commit` secret scanner) plus `gitleaks`. This is the order that worked in the live test; [docs/setup.md](docs/setup.md) has every step in full.
 
-1. **Create your vault.** From [`one-vault-template`](https://github.com/<owner>/one-vault-template): **Use this template** → **Create a new repository** → **Private**. Turn on secret scanning (`pre-commit install`, then `gitleaks git -v --redact`) before connecting any AI. See [docs/vault-guide.md](docs/vault-guide.md).
+1. **Create your vault.** From [`one-vault-template`](https://github.com/kevincylee1127/one-vault-template): **Use this template** → **Create a new repository** → **Private**. Turn on secret scanning (`pre-commit install`, then `gitleaks git -v --redact`) before connecting any AI. See [docs/vault-guide.md](docs/vault-guide.md).
 2. **Create the KV namespace and deploy** (no secrets yet; you need the Worker URL):
    ```bash
-   git clone https://github.com/<owner>/one-vault-mcp.git
+   git clone https://github.com/kevincylee1127/one-vault-mcp.git
    cd one-vault-mcp
    npm ci
    npx wrangler login

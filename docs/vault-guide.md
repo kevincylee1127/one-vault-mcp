@@ -1,6 +1,6 @@
 # Vault guide
 
-> **Draft (updated 2026-12-09).** Placeholders: `<owner>`.
+> **Draft (updated 2026-12-09).**
 
 This guide gets you from nothing to a private vault that this server can read, and, if you turn on writes, add to. If you already have an Obsidian vault in a private GitHub repo, skim [Folder rules](#3-folder-rules) and do [Protect your secrets](#protect-your-secrets), then go to [docs/setup.md](setup.md).
 
@@ -28,7 +28,7 @@ Your vault lives in a **private** GitHub repo. The server reads it through the G
 
 **Option A: from the template (recommended)**
 
-1. Open [`one-vault-template`](https://github.com/<owner>/one-vault-template).
+1. Open [`one-vault-template`](https://github.com/kevincylee1127/one-vault-template).
 2. Click **Use this template**, then **Create a new repository**.
 3. Choose **Private**. This matters: a public vault is readable by anyone.
 4. Clone it to your computer and open the folder in Obsidian ("Open folder as vault").
@@ -188,7 +188,7 @@ pre-commit autoupdate --freeze
 
 Check it: `pre-commit run --all-files` should end with `Passed` for gitleaks.
 
-> Not using the template? Copy `.pre-commit-config.yaml` and `.gitleaks.toml` from [`one-vault-template`](https://github.com/<owner>/one-vault-template) into the root of your vault, and `.github/workflows/secret-scan.yml` into the same path.
+> Not using the template? Copy `.pre-commit-config.yaml` and `.gitleaks.toml` from [`one-vault-template`](https://github.com/kevincylee1127/one-vault-template) into the root of your vault, and `.github/workflows/secret-scan.yml` into the same path.
 
 ### 3. Scan your existing history once
 

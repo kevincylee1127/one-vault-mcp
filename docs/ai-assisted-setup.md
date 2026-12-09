@@ -73,7 +73,6 @@ Replace these with the human's values. None of them is a secret.
 
 | Placeholder | Means |
 |---|---|
-| `<owner>` | The GitHub account that hosts this project and the vault template (or the human's fork) |
 | `<your-github-user>` | The human's GitHub username (login) |
 | `<your-vault-repo>` | The name of the human's private vault repo |
 | `<subdomain>` | The human's Cloudflare `workers.dev` subdomain |
@@ -167,7 +166,7 @@ Tell the human they also need, outside this repo:
 
 **Steps:**
 
-1. Open `https://github.com/<owner>/one-vault-template`.
+1. Open `https://github.com/kevincylee1127/one-vault-template`.
 2. Click **Use this template** → **Create a new repository**.
 3. Pick a name (`<your-vault-repo>`). Choose **Private**.
 4. Click **Create repository**.
@@ -231,7 +230,7 @@ Full details: [Protect your secrets](vault-guide.md#protect-your-secrets).
 **Steps:** if you are already inside the cloned repo, skip `git clone` and `cd`.
 
 ```bash
-git clone https://github.com/<owner>/one-vault-mcp.git
+git clone https://github.com/kevincylee1127/one-vault-mcp.git
 cd one-vault-mcp
 npm ci
 npm test

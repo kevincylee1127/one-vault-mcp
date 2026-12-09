@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, client test results and pull requests are welco
 ## Development setup
 
 ```bash
-git clone https://github.com/<owner>/one-vault-mcp.git
+git clone https://github.com/kevincylee1127/one-vault-mcp.git
 cd one-vault-mcp
 npm install
 cp .dev.vars.example .dev.vars    # TEST vault and TEST OAuth App only, never production secrets
