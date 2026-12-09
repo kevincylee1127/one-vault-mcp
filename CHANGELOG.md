@@ -4,6 +4,10 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 ## Unreleased (0.2.x)
 
+### License
+
+- Licensed under MIT (`LICENSE`). Decided by the project owner on 2026-12-09.
+
 ### Fixes found by the 2026-12-09 live test (Cloudflare Workers Free, Claude Code)
 
 - **Every tool failed on a real Worker** with "Illegal invocation": the GitHub client called the global `fetch` unbound, which workerd rejects. Unit and e2e tests injected their own fetcher, so they missed it. Now wrapped; regression test added. (commit `ba86d4e`)

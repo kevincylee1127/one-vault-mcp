@@ -1,6 +1,6 @@
 # one-vault-mcp
 
-> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code on 2026-12-09: read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`. Not yet tested live: claude.ai, ChatGPT, Cursor, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0. The project owner and links are placeholders. The license is not decided yet (see [License](#license)).
+> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code on 2026-12-09: read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`. Not yet tested live: claude.ai, ChatGPT, Cursor, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0. The project owner and links are placeholders.
 
 One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
 
@@ -143,4 +143,4 @@ Path rules and storage design inspired by [wakita181009/vault-mcp](https://githu
 
 ## License
 
-Not decided yet (MIT or Apache-2.0). There is no `LICENSE` file yet; until one is added, no license is granted. Do not publish or redistribute until it is.
+[MIT](LICENSE). Copyright (c) 2026 Kevin Lee.
