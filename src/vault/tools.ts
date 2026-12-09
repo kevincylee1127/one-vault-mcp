@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Config } from "../config";
 import { ToolError } from "../errors";
 import type { Logger } from "../log";
-import { gitBlobSha, type RemoteFile, type TreeEntry, type VaultStorage } from "../github/storage";
+import { gitBlobSha, type RemoteFile, type SearchHit, type TreeEntry, type VaultStorage } from "../github/storage";
 import {
   assertEditableNote,
   assertInboxPath,
@@ -27,6 +27,12 @@ export const MAX_SEARCH_RESULTS = 30;
 export const MAX_LIST_RESULTS = 2000;
 const MAX_FRAGMENTS_PER_HIT = 3;
 const MAX_FRAGMENT_CHARS = 300;
+/** Server-side content scan (GitHub's REST code search often misses private repos). */
+export const SCAN_MAX_FILES = 300;
+export const SCAN_MAX_FILE_BYTES = 100 * 1024;
+export const SCAN_MAX_TOTAL_BYTES = 1024 * 1024;
+const SCAN_EXTENSIONS = /\.(md|markdown|txt)$/i;
+const FRAGMENT_RADIUS = 120;
 
 export interface ToolContext {
   cfg: Config;
@@ -150,28 +156,69 @@ export function parseQuery(query: unknown): string[] {
   return terms;
 }
 
+function pickScanFiles(entries: TreeEntry[]): { paths: string[]; skipped: boolean } {
+  const paths: string[] = [];
+  let total = 0;
+  let skipped = false;
+  for (const e of [...entries].sort((a, b) => a.path.localeCompare(b.path))) {
+    if (!SCAN_EXTENSIONS.test(e.path)) continue;
+    const size = e.size ?? SCAN_MAX_FILE_BYTES + 1;
+    if (size > SCAN_MAX_FILE_BYTES || paths.length >= SCAN_MAX_FILES || total + size > SCAN_MAX_TOTAL_BYTES) {
+      skipped = true;
+      continue;
+    }
+    paths.push(e.path);
+    total += size;
+  }
+  return { paths, skipped };
+}
+
+function fragmentAround(text: string, lowered: string, term: string): string {
+  const at = lowered.indexOf(term);
+  const start = Math.max(0, at - FRAGMENT_RADIUS);
+  const end = Math.min(text.length, at + term.length + FRAGMENT_RADIUS);
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
 export async function searchNotes(ctx: ToolContext, query: unknown) {
   const terms = parseQuery(query);
-  const [hits, tree] = await Promise.all([ctx.storage.searchCode(terms), ctx.storage.getTree()]);
+  const lowered = terms.map((t) => t.toLowerCase());
+  const tree = await ctx.storage.getTree();
   // The tree is the source of truth for what exists and is a regular file;
-  // search results are only kept if they pass the same policy (audit B1).
-  const allowed = new Set(visibleFiles(tree.entries, ctx.cfg.readPrefixes).map((e) => e.path));
+  // every result must pass the same policy (audit B1).
+  const visible = visibleFiles(tree.entries, ctx.cfg.readPrefixes);
+  const allowed = new Set(visible.map((e) => e.path));
+  const scan = pickScanFiles(visible);
+  const partial = scan.skipped || tree.truncated;
+  // Scan small text files ourselves; GitHub code search only covers what the
+  // scan had to skip (it often returns nothing for private repos).
+  const [texts, hits] = await Promise.all([
+    ctx.storage.getTexts(scan.paths),
+    partial ? ctx.storage.searchCode(terms) : Promise.resolve([] as SearchHit[]),
+  ]);
   const results = new Map<string, { path: string; fragments: string[]; match: "content" | "filename" }>();
+  for (const [path, text] of texts) {
+    if (!allowed.has(path)) continue;
+    const low = text.toLowerCase();
+    if (!lowered.every((t) => low.includes(t))) continue;
+    const fragments = lowered.slice(0, MAX_FRAGMENTS_PER_HIT).map((t) => fragmentAround(text, low, t).slice(0, MAX_FRAGMENT_CHARS));
+    results.set(path, { path, fragments: [...new Set(fragments)], match: "content" });
+  }
   for (const hit of hits) {
-    if (!allowed.has(hit.path) || !isReadableNote(hit.path, ctx.cfg.readPrefixes)) continue;
+    if (results.has(hit.path) || !allowed.has(hit.path) || !isReadableNote(hit.path, ctx.cfg.readPrefixes)) continue;
     results.set(hit.path, {
       path: hit.path,
       fragments: hit.fragments.slice(0, MAX_FRAGMENTS_PER_HIT).map((f) => f.slice(0, MAX_FRAGMENT_CHARS)),
       match: "content",
     });
   }
-  const lowered = terms.map((t) => t.toLowerCase());
   for (const path of allowed) {
     if (results.has(path)) continue;
     const name = path.toLowerCase();
     if (lowered.every((t) => name.includes(t))) results.set(path, { path, fragments: [], match: "filename" });
   }
-  return { results: [...results.values()].slice(0, MAX_SEARCH_RESULTS) };
+  const sorted = [...results.values()].sort((a, b) => (a.match === b.match ? a.path.localeCompare(b.path) : a.match === "content" ? -1 : 1));
+  return { results: sorted.slice(0, MAX_SEARCH_RESULTS), partial };
 }
 
 // --------------------------------------------------------------- write tools
