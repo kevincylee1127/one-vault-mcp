@@ -11,6 +11,7 @@ import { buildMcpServer } from "./mcp";
 import type { AdminToolContext } from "./perm/tools";
 import { adminSource, getConnection, getSettings, isEffectiveAdmin, isEffectiveWriter, type ConnectionRecord } from "./perm/store";
 import type { ToolContext } from "./vault/tools";
+import { warmUp } from "./warmup";
 
 export type { Env } from "./config";
 
@@ -163,3 +164,7 @@ export default {
     return buildProvider(request, env).fetch(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
+
+// Build schemas while the isolate starts, not inside a billed request
+// (Workers Free: 10 ms CPU per request). See src/warmup.ts.
+export const WARMED_UP = warmUp();
