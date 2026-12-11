@@ -51,6 +51,11 @@ export interface Config {
   enableDcr: boolean;
   enableMcpAdmin: boolean;
   bootstrapAdminClients: Set<string>;
+  /**
+   * Apps added by hand on /admin (src/auth/manual-clients.ts), keyed by
+   * client_id. Empty unless the request attached the list from KV.
+   */
+  manualClients: Map<string, { name: string }>;
 }
 
 function list(value: string | undefined): string[] {
@@ -85,6 +90,7 @@ export function loadConfig(env: Env): Config {
     enableDcr: bool(env.ENABLE_DCR),
     enableMcpAdmin: bool(env.ENABLE_MCP_ADMIN),
     bootstrapAdminClients: new Set(list(env.BOOTSTRAP_ADMIN_CLIENTS)),
+    manualClients: new Map(),
   };
 }
 

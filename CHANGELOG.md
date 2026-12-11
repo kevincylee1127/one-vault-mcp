@@ -16,6 +16,14 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 - **`/admin` answered a bare `500` until the `GITHUB_*` secrets existed.** `/`, `/admin`, `/authorize` and `/callback` now answer `503` **Setup incomplete** and list each missing or malformed required setting by name (never its value): `OAUTH_KV`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_TOKEN`, `VAULT_REPO` (also when not `owner/repo`), `ALLOWED_GITHUB_USER_IDS` (also when it holds no numeric ID), `ALLOWED_CLIENT_DOMAINS`. Tests added. `/mcp` is unchanged.
 - **The one-time GitHub `code` and `state` appeared in Cloudflare's logs** as part of the `/callback` URL. Those request URLs are recorded by Cloudflare's built-in Workers Logs, not by this server's code. `wrangler.jsonc` now sets `observability.redact_query_string: true` (Wrangler 4.128+), which tells Cloudflare to drop query strings from its logs and traces. As defence in depth, the server's own logger now replaces `code`, `state`, `code_verifier` and token parameters in any logged string with `REDACTED`. Tests added (`test/logging.test.ts`). Not yet checked on a live deployment.
 
+### Added
+
+- **Apps added by hand on `/admin`** (for apps without a Client ID Metadata Document, such as the Gemini app). The owner pastes the app's exact `https://` redirect URI; the server creates a confidential client with a random ID and secret (stored as a hash, shown once), allowed only for that redirect URI. Dynamic registration stays off. Each connection still goes through the consent page and GitHub sign-in and starts read-only. **Remove** deletes the client and revokes its connections. At most 10. Both changes are written to the audit log (`add_app`, `remove_app`). The token endpoint now also reads the client ID from an HTTP Basic header for the allowlist check. Tests added (`test/manual-clients.test.ts`).
+
+### Fixed
+
+- `inbox_append` files now end with a newline (found in the 2026-12-11 Claude Desktop test).
+
 ### Performance
 
 - **First request in each fresh Worker isolate used 13–43 ms of CPU** (Free limit: 10 ms per request; warm requests used 3–5 ms). A personal server gets little traffic, so most requests land on a fresh isolate. Cause: the MCP SDK and zod build their validation schemas lazily, inside the first billed request. The server now calls the SDK's `preloadSchemas()` and builds its own tool schemas once at module scope (`src/warmup.ts`), which runs while the isolate starts. Cloudflare had not stopped any request in the test logs; this adds headroom. Local benchmark: first `tools/list` 31 ms to 19 ms. Tests added (`test/warmup.test.ts`).

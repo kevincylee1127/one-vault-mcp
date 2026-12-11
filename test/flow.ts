@@ -141,11 +141,11 @@ export function fakeGitHub(o: Partial<FakeGitHub> = {}): FakeGitHub {
   return { userId: 1001, clientName: "Example App", puts: [], fetchCalls: [], commits: [], audit: new Map(), ...o };
 }
 
-export function authorizeUrl(challenge: string, clientId = TEST_CLIENT): string {
+export function authorizeUrl(challenge: string, clientId = TEST_CLIENT, redirectUri?: string): string {
   const u = new URL("/authorize", BASE);
   u.searchParams.set("response_type", "code");
   u.searchParams.set("client_id", clientId);
-  u.searchParams.set("redirect_uri", REDIRECTS[clientId] ?? APP_REDIRECT);
+  u.searchParams.set("redirect_uri", redirectUri ?? REDIRECTS[clientId] ?? APP_REDIRECT);
   u.searchParams.set("state", "client-state-123");
   u.searchParams.set("code_challenge", challenge);
   u.searchParams.set("code_challenge_method", "S256");
@@ -168,14 +168,22 @@ export interface FlowResult {
 }
 
 /** Run the full browser + client flow. Returns the access token when it succeeds. */
-export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partial<Env>; clientId?: string }): Promise<FlowResult> {
+export async function runFlow(opts: {
+  allowWrite: boolean;
+  envOverrides?: Partial<Env>;
+  clientId?: string;
+  /** For apps added by hand: their redirect URI and secret (sent as HTTP Basic). */
+  redirectUri?: string;
+  clientSecret?: string;
+}): Promise<FlowResult> {
   const clientId = opts.clientId ?? TEST_CLIENT;
+  const redirectUri = opts.redirectUri ?? REDIRECTS[clientId] ?? APP_REDIRECT;
   const jar = new Jar();
   const verifier = "v".repeat(20) + crypto.randomUUID() + crypto.randomUUID();
   const challenge = await s256(verifier);
 
   const c1 = newCounter();
-  const consent = await call(new Request(authorizeUrl(challenge, clientId)), makeEnv(c1, opts.envOverrides));
+  const consent = await call(new Request(authorizeUrl(challenge, clientId, redirectUri)), makeEnv(c1, opts.envOverrides));
   jar.take(consent);
   const consentHtml = await consent.text();
   if (consent.status !== 200) throw new Error(`consent ${consent.status}: ${consentHtml}`);
@@ -228,12 +236,15 @@ export async function runFlow(opts: { allowWrite: boolean; envOverrides?: Partia
   const tokenRes = await call(
     new Request(`${BASE}/oauth/token`, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...(opts.clientSecret ? { Authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(opts.clientSecret)}`)}` } : {}),
+      },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code,
-        redirect_uri: REDIRECTS[clientId] ?? APP_REDIRECT,
-        client_id: clientId,
+        redirect_uri: redirectUri,
+        ...(opts.clientSecret ? {} : { client_id: clientId }),
         code_verifier: verifier,
         resource: `${BASE}/mcp`,
       }),

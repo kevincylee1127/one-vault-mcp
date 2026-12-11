@@ -23,6 +23,7 @@ import { errorPage, escapeHtml, htmlResponse, mergeHeaders, securityHeaders } fr
 import { consoleLogger, type Logger } from "../log";
 import { sanitizeOneLine } from "../vault/provenance";
 import { githubAuthorizeUrl, githubUserIdFromCode, GitHubLoginError, randomToken } from "./github-login";
+import { attachManualClients } from "./manual-clients";
 import { checkClient, type ClientDecision, type GrantMetadata, type GrantProps } from "./policy";
 
 /**
@@ -67,11 +68,13 @@ function writeNote(cfg: Config): string {
     : `<p class="muted">This connection starts <strong>read-only</strong>. You can allow writes for it later on <code>/admin</code>.</p>`;
 }
 
-function consentPage(details: ConsentDescription, handle: string, cfg: Config): string {
+function consentPage(details: ConsentDescription, handle: string, cfg: Config, decision: ClientDecision): string {
   const name = escapeHtml(sanitizeOneLine(details.clientName, 80) || details.clientId);
   const origin = details.clientDomain
     ? `Published by <strong>${escapeHtml(details.clientDomain)}</strong> (verified domain).`
-    : `This app registered itself. <strong>Its name is not verified.</strong>`;
+    : decision.allowed && decision.kind === "manual"
+      ? `You added this app by hand on <code>/admin</code>. It can only send access to the redirect address you pasted there.`
+      : `This app registered itself. <strong>Its name is not verified.</strong>`;
   const loopback = details.redirectIsLoopback
     ? `<p class="danger"><strong>Access will be sent to a program on this computer.</strong> Any local program can claim to be ${name}. Continue only if you just started connecting from that program.</p>`
     : "";
@@ -115,16 +118,17 @@ export async function handleAuthorize(request: Request, env: Env, log: Logger = 
   const cfg = loadConfig(env);
   const oauth = env.OAUTH_PROVIDER as OAuthHelpers;
   try {
-    if (request.method === "GET") return await showConsent(request, cfg, oauth);
-    if (request.method === "POST") return await submitConsent(request, cfg, oauth, log);
+    if (request.method === "GET") return await showConsent(request, cfg, oauth, env.OAUTH_KV);
+    if (request.method === "POST") return await submitConsent(request, cfg, oauth, log, env.OAUTH_KV);
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
   } catch (error) {
     return libraryError(error);
   }
 }
 
-async function showConsent(request: Request, cfg: Config, oauth: OAuthHelpers): Promise<Response> {
+async function showConsent(request: Request, base: Config, oauth: OAuthHelpers, kv: KVNamespace): Promise<Response> {
   const clientId = new URL(request.url).searchParams.get("client_id");
+  const cfg = await attachManualClients(base, kv, clientId);
   // Before the library touches KV (final review H1).
   const decision = checkClient(clientId, cfg);
   if (!decision.allowed) return clientRefusedPage(decision);
@@ -136,10 +140,10 @@ async function showConsent(request: Request, cfg: Config, oauth: OAuthHelpers): 
   const ro = redirectOrigin(details.redirectUri);
   if (ro) formTargets.push(ro); // the Deny redirect goes back to the app
   const headers = mergeHeaders(consent.headers, securityHeaders(formTargets));
-  return htmlResponse(`Authorize ${details.clientName}`, consentPage(details, consent.handle, cfg), 200, headers);
+  return htmlResponse(`Authorize ${details.clientName}`, consentPage(details, consent.handle, cfg, decision), 200, headers);
 }
 
-async function submitConsent(request: Request, cfg: Config, oauth: OAuthHelpers, log: Logger): Promise<Response> {
+async function submitConsent(request: Request, base: Config, oauth: OAuthHelpers, log: Logger, kv: KVNamespace): Promise<Response> {
   const form = await request.formData();
   const handle = String(form.get("handle") ?? "");
   if (form.get("decision") !== "approve") {
@@ -150,6 +154,7 @@ async function submitConsent(request: Request, cfg: Config, oauth: OAuthHelpers,
   // Write is not a scope any more (design 附錄 C.4): it lives in perm:conn.
   const approvedProbe = await oauth.approveConsent(request, handle, { scope: [SCOPE_READ] });
   const authRequest = approvedProbe.request;
+  const cfg = await attachManualClients(base, kv, authRequest.clientId);
   const decision = checkClient(authRequest.clientId, cfg);
   if (!decision.allowed) return clientRefusedPage(decision);
   authRequest.scope = [SCOPE_READ];
@@ -159,7 +164,8 @@ async function submitConsent(request: Request, cfg: Config, oauth: OAuthHelpers,
   const data: UpstreamData = {
     verifier,
     clientName: sanitizeOneLine(details.clientName, 64),
-    nameVerified: Boolean(details.clientDomain),
+    // A name the owner typed on /admin counts as verified: the owner vouched for it.
+    nameVerified: Boolean(details.clientDomain) || decision.kind === "manual",
   };
   const { state, headers } = await oauth.beginUpstream(authRequest, { data, headers: approvedProbe.headers });
   const redirectUri = new URL(CALLBACK_PATH, request.url).toString();
@@ -195,8 +201,8 @@ export async function handleCallback(
   const code = url.searchParams.get("code");
   if (!code) return errorPage("Sign-in failed", "GitHub did not return a code.", 400);
 
-  // Config may have changed since the consent page.
-  const decision = checkClient(original.clientId, cfg);
+  // Config may have changed since the consent page (an app removed on /admin, a domain dropped).
+  const decision = checkClient(original.clientId, await attachManualClients(cfg, env.OAUTH_KV, original.clientId));
   if (!decision.allowed) return clientRefusedPage(decision);
 
   let userId: string;

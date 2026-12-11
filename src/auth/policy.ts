@@ -28,6 +28,7 @@ export interface GrantMetadata {
 
 export type ClientDecision =
   | { allowed: true; kind: "cimd"; host: string }
+  | { allowed: true; kind: "manual"; name: string }
   | { allowed: true; kind: "registered" }
   | { allowed: false; reason: "domain_not_allowed"; host: string }
   | { allowed: false; reason: "dcr_disabled" }
@@ -39,6 +40,8 @@ export type ClientDecision =
  *
  * - A CIMD client_id (https URL with a path): its host must equal one entry
  *   of ALLOWED_CLIENT_DOMAINS exactly. No suffix or wildcard matching.
+ * - A client added by hand on /admin (cfg.manualClients): always, until removed.
+ *   The caller must have attached the list (attachManualClients) first.
  * - Any other client_id (DCR-registered): only when ENABLE_DCR=true.
  */
 export function checkClient(clientId: string | null | undefined, cfg: Config): ClientDecision {
@@ -50,6 +53,8 @@ export function checkClient(clientId: string | null | undefined, cfg: Config): C
     if (!cfg.allowedClientDomains.has(host)) return { allowed: false, reason: "domain_not_allowed", host };
     return { allowed: true, kind: "cimd", host };
   }
+  const manual = cfg.manualClients.get(clientId);
+  if (manual) return { allowed: true, kind: "manual", name: manual.name };
   if (!cfg.enableDcr) return { allowed: false, reason: "dcr_disabled" };
   return { allowed: true, kind: "registered" };
 }

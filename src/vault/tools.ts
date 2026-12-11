@@ -269,7 +269,7 @@ export async function inboxAppend(ctx: ToolContext, content: unknown, title?: un
   // a parallel-write conflict (design A.3 rule 1, M5).
   for (let attempt = 0; attempt < 2; attempt++) {
     const path = assertInboxPath(inboxFileName(ctx, title as string | undefined));
-    const out = await ctx.storage.createFile(path, text, commitMessage("inbox_append", path, ctx.writer), author(ctx));
+    const out = await ctx.storage.createFile(path, text.endsWith("\n") ? text : `${text}\n`, commitMessage("inbox_append", path, ctx.writer), author(ctx));
     if (out.ok) {
       ctx.log({ event: "write", tool: "inbox_append", user: ctx.writer.userId, client: ctx.writer.clientId, path, newSha: out.result.sha, commit: out.result.commitSha, result: "ok" });
       return { path, sha: out.result.sha, commit: out.result.commitSha };

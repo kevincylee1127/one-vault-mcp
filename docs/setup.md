@@ -296,6 +296,29 @@ Custom MCP connectors depend on your ChatGPT plan, and are only available on the
 
 *Last verified: client ID per OpenAI's docs and the live metadata document, 2026-12-07; the document passes this server's consent page locally. The token exchange (signed client assertion) and a real connection are not yet verified.*
 
+### Gemini app (gemini.google.com)
+
+The Gemini app does not use Client ID Metadata Documents. It either registers itself (needs `ENABLE_DCR=true`, which lets anyone register) or takes a client ID and secret you paste in. Use the second way: add Gemini by hand on `/admin`, and leave `ENABLE_DCR` off.
+
+As of 2026-12-11 Google offers custom apps only to people aged 18 or over in the US, with a personal Google account, Gemini set to English, and Gemini History turned on. No paid plan is needed. You add the app on the web; it then also works in the Gemini mobile app.
+
+1. On a computer, open gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste your `/mcp` URL.
+2. Next to **Advanced features**, click **Show more**, then copy the **redirect URI**. It is unique to your Google account and starts with `https://oauth-redirect.googleusercontent.com/r/`. Keep this dialog open.
+3. In another tab, open `/admin` → **Apps added by hand**. Enter the name `Gemini` and paste the redirect URI. Click **Add app and show its secret**.
+4. Copy the **Client ID** and **Client secret** from the page that opens into Gemini's advanced fields. The secret is shown only once; never paste it into a chat with an AI.
+5. Wait a minute (new settings take up to a minute to reach every Cloudflare location), click **Next** in Gemini, approve the consent page and sign in with GitHub.
+6. In a chat, type `@` and choose the app so Gemini uses it.
+
+What protects you:
+- Only you can create a client, from `/admin` (GitHub sign-in + your user ID). No one can register an app by themselves.
+- The client can only send access to the one redirect URI you pasted, which Google ties to your Google account.
+- Each connection still needs the consent page and your GitHub sign-in, and starts read-only. Allow writes on `/admin` if you want them (and add its client ID to `WRITE_CLIENTS` if you set that ceiling). Google says Gemini also asks you to confirm every write.
+- **Remove** on `/admin` deletes the client: its secret stops working and every connection it made is revoked.
+
+The same works for any web app that offers "client ID and secret" fields and shows you its redirect URI. The redirect URI must be `https://`, so apps that call back to `http://localhost` (such as Cursor) can't be added this way.
+
+*Last verified: requirements and menu path per Google's Gemini Apps Help ("Connect & manage custom apps"), 2026-12-11; redirect URI format per public reports. A real Gemini connection is not yet verified.*
+
 ### Cursor
 
 Add to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project):
@@ -318,7 +341,7 @@ Cursor does **not** use Client ID Metadata Documents (as of 2026-12-07 its docs 
 
 Any client that supports **remote MCP over Streamable HTTP with OAuth and Client ID Metadata Documents** should work: give it your `/mcp` URL. Its client ID URL must answer `200` directly: the server does not follow redirects when it fetches the document, so an app whose client ID URL redirects is refused. Clients that run in their company's cloud need a public HTTPS URL, which `workers.dev` provides.
 
-An important app that only supports dynamic client registration? You can set `ENABLE_DCR=true` for it. Read the warning in [configuration.md](configuration.md#optional) first.
+An important app that only supports dynamic client registration? If it lets you paste a client ID and secret, add it by hand on `/admin` instead (see Gemini above). Otherwise you can set `ENABLE_DCR=true` for it. Read the warning in [configuration.md](configuration.md#optional) first.
 
 Tested another client? Please open a pull request adding it here.
 

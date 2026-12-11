@@ -2,6 +2,7 @@ import { insufficientScope, OAuthProvider, type OAuthHelpers, type OAuthResource
 import { createMcpHandler } from "agents/mcp/server";
 import { handleAdmin } from "./admin/admin";
 import { CALLBACK_PATH, clientRefusedPage, handleAuthorize, handleCallback } from "./auth/authorize";
+import { attachManualClients } from "./auth/manual-clients";
 import { checkClient, hasReadScope, isGrantProps } from "./auth/policy";
 import { loadConfig, missingSettings, SCOPE_READ, SCOPE_WRITE, type Env } from "./config";
 import { GitHubStorage } from "./github/storage";
@@ -27,7 +28,9 @@ function jsonError(status: number, error: string, description: string): Response
 /** Protected /mcp handler. Runs after the library has validated the bearer token. */
 export const apiHandler = {
   async fetch(request: Request, env: Env, ctx: OAuthResourceContext<unknown>): Promise<Response> {
-    const cfg = loadConfig(env);
+    const base = loadConfig(env);
+    // Apps added by hand: one KV read, only for a non-URL client_id, or when admin tools may list them.
+    const cfg = await attachManualClients(base, env.OAUTH_KV, ctx.auth.clientId, base.enableMcpAdmin);
     const props = ctx.props;
     if (!isGrantProps(props)) return jsonError(401, "invalid_token", "Unrecognised grant. Reconnect the app.");
     // Re-checked on every request so config changes apply immediately (T11).
@@ -129,6 +132,19 @@ export function buildProvider(request: Request, env: Env): OAuthProvider<Env> {
   });
 }
 
+/** client_id from an HTTP Basic client authentication header (RFC 6749 2.3.1), or null. */
+export function basicClientId(header: string | null): string | null {
+  if (!header || !/^Basic\s+/i.test(header)) return null;
+  try {
+    const decoded = atob(header.replace(/^Basic\s+/i, "").trim());
+    const idx = decoded.indexOf(":");
+    if (idx <= 0) return null;
+    return decodeURIComponent(decoded.slice(0, idx).replace(/\+/g, "%20"));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Checks that must run BEFORE the library can write anything to KV.
  * /authorize is checked again inside handleAuthorize (before parseAuthRequest).
@@ -136,22 +152,24 @@ export function buildProvider(request: Request, env: Env): OAuthProvider<Env> {
 export async function preflight(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname === TOKEN_PATH && request.method === "POST") {
-    const cfg = loadConfig(env);
     const type = request.headers.get("Content-Type") ?? "";
+    let clientId: string | null = basicClientId(request.headers.get("Authorization"));
     if (type.includes("application/x-www-form-urlencoded")) {
       const form = new URLSearchParams(await request.clone().text());
-      const clientId = form.get("client_id");
-      if (clientId !== null && !checkClient(clientId, cfg).allowed) {
-        return jsonError(401, "invalid_client", "Client not allowed.");
-      }
+      clientId ??= form.get("client_id");
+    }
+    if (clientId !== null) {
+      const cfg = await attachManualClients(loadConfig(env), env.OAUTH_KV, clientId);
+      if (!checkClient(clientId, cfg).allowed) return jsonError(401, "invalid_client", "Client not allowed.");
     }
   }
   if (url.pathname === AUTHORIZE_PATH && request.method === "GET") {
     // A half-configured server says what is missing instead of "app not allowed" or a 500.
     const missing = missingSettings(env);
     if (missing.length > 0) return setupIncompletePage(missing);
-    const cfg = loadConfig(env);
-    const decision = checkClient(url.searchParams.get("client_id"), cfg);
+    const clientId = url.searchParams.get("client_id");
+    const cfg = await attachManualClients(loadConfig(env), env.OAUTH_KV, clientId);
+    const decision = checkClient(clientId, cfg);
     if (!decision.allowed) return clientRefusedPage(decision);
   }
   return null;

@@ -34,7 +34,9 @@ export type AuditAction =
   | "revoke_admin"
   | "restore_admin"
   | "mcp_admin_disabled"
-  | "mcp_admin_enabled";
+  | "mcp_admin_enabled"
+  | "add_app"
+  | "remove_app";
 
 export interface AuditEntry {
   action: AuditAction;
