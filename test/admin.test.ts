@@ -31,6 +31,7 @@ describe("/admin sign-in", () => {
     expect(await res.text()).toContain("Sign in with GitHub");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   });
 

@@ -17,7 +17,13 @@ button{font:inherit;padding:.4rem 1rem;margin-right:.5rem}.muted{color:#666;font
  * Security headers for every HTML page this Worker serves: no caching, no
  * framing, no inline script, forms only to the listed targets.
  */
-export function securityHeaders(formActions: string[] = ["'self'"]): Headers {
+/**
+ * `isolateOpener: false` is for pages inside an app's sign-in flow (consent, Connected).
+ * Apps such as the Gemini app open the sign-in in a popup and wait for it through
+ * `window.opener`; `Cross-Origin-Opener-Policy: same-origin` on any page in that popup
+ * cuts the link for good, and the app never finishes. Framing stays blocked either way.
+ */
+export function securityHeaders(formActions: string[] = ["'self'"], opts: { isolateOpener?: boolean } = {}): Headers {
   const h = new Headers();
   h.set("Content-Type", "text/html; charset=utf-8");
   h.set("Cache-Control", "no-store");
@@ -29,7 +35,7 @@ export function securityHeaders(formActions: string[] = ["'self'"]): Headers {
   h.set("X-Frame-Options", "DENY");
   h.set("X-Content-Type-Options", "nosniff");
   h.set("Referrer-Policy", "no-referrer");
-  h.set("Cross-Origin-Opener-Policy", "same-origin");
+  if (opts.isolateOpener !== false) h.set("Cross-Origin-Opener-Policy", "same-origin");
   h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   return h;
 }

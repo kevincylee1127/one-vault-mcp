@@ -139,7 +139,7 @@ async function showConsent(request: Request, base: Config, oauth: OAuthHelpers, 
   const formTargets = ["'self'", "https://github.com"];
   const ro = redirectOrigin(details.redirectUri);
   if (ro) formTargets.push(ro); // the Deny redirect goes back to the app
-  const headers = mergeHeaders(consent.headers, securityHeaders(formTargets));
+  const headers = mergeHeaders(consent.headers, securityHeaders(formTargets, { isolateOpener: false }));
   return htmlResponse(`Authorize ${details.clientName}`, consentPage(details, consent.handle, cfg, decision), 200, headers);
 }
 
@@ -312,7 +312,7 @@ function connectedPage(redirectTo: string, clientName: string, nameVerified: boo
     : `<h1>Connected: ${name} (read-only)</h1>
 <p>A write request could not be created right now. You can allow writes for this connection on <code>/admin</code>.</p>
 <p><a href="${escapeHtml(redirectTo)}"><strong>Continue to the app →</strong></a></p>`;
-  const out = securityHeaders(["'none'"]);
+  const out = securityHeaders(["'none'"], { isolateOpener: false });
   for (const c of libHeaders.getSetCookie()) out.append("Set-Cookie", c);
   return htmlResponse("Connected", body, 200, out);
 }

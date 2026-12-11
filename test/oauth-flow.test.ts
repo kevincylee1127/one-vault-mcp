@@ -79,6 +79,8 @@ describe("consent page", () => {
     expect(r.consentHtml).toContain("starts <strong>read-only</strong>");
     expect(r.consentHeaders.get("X-Frame-Options")).toBe("DENY");
     expect(r.consentHeaders.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    // Popup sign-ins (Gemini app) wait on window.opener; COOP same-origin would cut it.
+    expect(r.consentHeaders.get("Cross-Origin-Opener-Policy")).toBeNull();
     expect(r.consentHeaders.get("Cache-Control")).toContain("no-store");
     // Second authorization: the page appears again (no remembered consent).
     const r2 = await runFlow({ allowWrite: false });
