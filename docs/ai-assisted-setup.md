@@ -2,9 +2,9 @@
 
 > **Pre-1.0 (v0.2.x).** Read-only by default: no AI can change the vault until the human turns writes on in [checkpoint 14](#checkpoint-14-optional-turn-on-writes).
 >
-> Checked against a real deployment on 2026-12-09 (Cloudflare Workers Free, Claude Code): read-only tools, writes and `/admin`. The checkpoints follow the order that worked in that test. claude.ai, ChatGPT and Cursor are not yet tested live; connect them only after checkpoint 12 passes ([setup step 8](setup.md#8-connect-other-ai-apps)).
+> Checked against a real deployment on 2026-12-09 (Cloudflare Workers Free, Claude Code): read-only tools, writes and `/admin`. The checkpoints follow the order that worked in that test. Claude Desktop was also tested on 2026-12-11. claude.ai web and mobile, ChatGPT, the Gemini app and Cursor are not yet tested live; connect them only after checkpoint 12 passes ([setup step 8](setup.md#8-connect-other-ai-apps)).
 
-**Who this is for.** A human hands this repo (or this file) to an AI assistant: a coding agent that runs commands (Claude Code, Cursor, Codex, ...) or a chat AI that can only talk (ChatGPT in a browser, ...). The AI reads this file and guides the human through it, one checkpoint at a time. The human makes every choice, clicks every approve button, and types every secret.
+**Who this is for.** A human hands this repo (or this file) to an AI assistant: a coding agent that runs commands (Claude Code, Cursor, Codex, ...) or a chat AI that can only talk (ChatGPT, Gemini or claude.ai in a browser). A coding agent is easier: it runs the commands itself. A chat AI hands the human one command at a time. The AI reads this file and guides the human through it, one checkpoint at a time. The human makes every choice, clicks every approve button, and types every secret.
 
 This file is written to the AI. "You" is the AI. "The human" is the person setting it up. [setup.md](setup.md) covers the same steps for a human reader, with more background; every setting is in [configuration.md](configuration.md).
 
@@ -29,13 +29,14 @@ Contents
 - [Checkpoint 12: Test it (read-only)](#checkpoint-12-test-it-read-only)
 - [Checkpoint 13: Tell the AI apps to use the vault](#checkpoint-13-tell-the-ai-apps-to-use-the-vault)
 - [Checkpoint 14 (optional): Turn on writes](#checkpoint-14-optional-turn-on-writes)
+- [Checkpoint 15 (optional): Connect the Gemini app](#checkpoint-15-optional-connect-the-gemini-app)
 - [Problems not tied to one checkpoint](#problems-not-tied-to-one-checkpoint)
 
 ## Hard rules for the AI
 
 These hold for the whole setup. If a step below seems to need you to break one, stop and ask the human.
 
-1. **Never see a secret.** The secrets are the OAuth App **client secret** (`GITHUB_CLIENT_SECRET`) and the GitHub **token** (`GITHUB_TOKEN`). Treat every value of a `wrangler secret put` command as one the human types, not you.
+1. **Never see a secret.** The secrets are the OAuth App **client secret** (`GITHUB_CLIENT_SECRET`), the GitHub **token** (`GITHUB_TOKEN`), and any **client secret** `/admin` shows for an app added by hand (checkpoint 15). Treat every value of a `wrangler secret put` command as one the human types, not you.
    - Never ask the human to paste a secret into the chat.
    - Never run `npx wrangler secret put` yourself. Give the human the exact command; they run it in **their own terminal window**, where it prompts for the value. Or they use the Cloudflare dashboard.
    - Never print, `echo`, `cat`, log or commit a secret. Never read `.dev.vars`, `.env*`, or any other file that can hold a secret. Never run `env` or `printenv`.
@@ -633,6 +634,39 @@ Then the human opens the new commits on GitHub:
 | `secret_detected`: `Refused: the text looks like a credential ...` | Working as designed. Don't retry; the text must not go in the vault. |
 
 When the tests are done and the human doesn't need writes yet: they set `ENABLE_WRITES` back to `false` and the token back to **Contents: Read-only**.
+
+## Checkpoint 15 (optional): Connect the Gemini app
+
+**Goal:** let the Gemini app (gemini.google.com) read the vault. Gemini can't sign in by itself, so the human creates a client ID and secret for it on `/admin` and pastes them into Gemini. It stays read-only. `ENABLE_DCR` stays `false`.
+
+**Who does it:** Human, browser (both Gemini and `/admin`); Human, secret (the client secret goes straight from `/admin` into Gemini). You only explain. You never see the client secret (hard rule 1).
+
+**Before you start:** checkpoint 12 passed. Tell the human Google's rules as of 2026-12-11: 18 or older, in the US, a personal Google account (not work or school), Gemini set to English, Gemini History on. If their Gemini has no option to add a custom app, stop: this server can't change that.
+
+**Steps:**
+
+1. Human, browser, tab 1: gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste `<worker-url>/mcp`.
+2. Human, browser, tab 1: next to **Advanced features**, click **Show more** and copy the **redirect URI** (starts with `https://oauth-redirect.googleusercontent.com/r/`). It isn't a secret; the human may paste it to you to check it starts that way. Keep this dialog open.
+3. Human, browser, tab 2: `<worker-url>/admin` → sign in → **Apps added by hand** → name `Gemini`, paste the redirect URI → **Add app and show its secret**.
+4. Human, secret: copy the **Client ID** and **Client secret** shown into Gemini's advanced fields (tab 1). The secret is shown once. It must not be pasted into this chat.
+5. Human: wait one minute, click **Next** in Gemini. On the server's consent page (it says the app was added by hand), click **Approve** only because they started this. Approve GitHub.
+6. Human: in a Gemini chat, type `@`, pick the app, and send the text from checkpoint 13.
+
+**Verify:** the human asks Gemini, one at a time: list the vault's skills; read `notes/example-note.md`; search for `fake`; read `private/README.md`. Expected: the same results as in checkpoint 12 (the last one is `forbidden_path`). `/admin` shows a new connection for Gemini, and **Can write** isn't **Yes**.
+
+**Stop and ask the human if:** they pasted the client secret into this chat (tell them to **Remove** the app on `/admin` and add it again), the consent page doesn't say the app was added by hand, or they didn't start the sign-in themselves.
+
+**Common errors:**
+
+| Error | Fix |
+|---|---|
+| `/admin`: `The redirect URI must start with https://.` (or `That is not a valid URL.`) | Copy the full address Gemini showed again. |
+| Gemini: wrong client ID or secret | **Remove** the app on `/admin`, add it again, paste the new pair. |
+| Gemini stops after GitHub sign-in | Wait a minute and try again. Then check the Worker's logs (**Observability**) for `/oauth/token`. |
+| `App not allowed`: `This app did not identify itself with a Client ID Metadata Document ...` | The app was removed on `/admin`, or Gemini still has an old client ID. Add it again and paste the new pair. |
+| `Already added` | That redirect URI is on the list. To get a new secret, **Remove** it first, then add it again. |
+
+Other apps that offer "client ID and secret" fields and show an `https://` redirect URI can be added the same way. Apps that call back to `http://localhost` (such as Cursor) can't.
 
 ## Problems not tied to one checkpoint
 

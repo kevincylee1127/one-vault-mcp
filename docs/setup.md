@@ -31,7 +31,8 @@ Want an AI assistant (for example Claude Code or ChatGPT) to walk you through th
 The short version:
 
 - **The AI can:** explain each step, clone and install the code, create the KV namespace and fill in `wrangler.jsonc`, deploy (after asking you), run the `curl` checks, and add the server to Claude Code.
-- **Only you can:** create accounts and turn on two-factor authentication; create the OAuth App ([step 4](#4-create-the-github-oauth-app)) and the fine-grained token ([step 5](#5-create-the-github-token)); approve sign-ins in your browser; add the server in apps like claude.ai or ChatGPT; decide which connections may write.
+- **Which AI:** a coding agent that runs commands on your computer (Claude Code, Codex, Cursor) can do most of the work. A chat AI in a browser (ChatGPT, Gemini, claude.ai) can only explain and give you one command at a time to run.
+- **Only you can:** create accounts and turn on two-factor authentication; create the OAuth App ([step 4](#4-create-the-github-oauth-app)) and the fine-grained token ([step 5](#5-create-the-github-token)); approve sign-ins in your browser; add the server in apps like claude.ai, ChatGPT or Gemini (including **Apps added by hand** on `/admin`); decide which connections may write.
 - **Type every secret yourself.** When `wrangler secret put` asks for a value, type or paste it in your own terminal, or set it in the Cloudflare dashboard. Never paste a token, client secret or key into an AI chat.
 - **Keep real secrets out of reach:** the agent can read files on your computer. Put only test values in `.dev.vars`; set production secrets with `wrangler secret put` only.
 - **Test through the vault tools only.** When the AI tests the server, it must use the vault's MCP tools (`list_skills`, `read_note`, ...), never read your local vault folder or other local files. Otherwise a "passing" test may have read your disk, not the server.
@@ -262,6 +263,16 @@ Each AI app signs in separately through OAuth, so you can remove one without aff
 
 **On every consent page:** approve only if you just clicked Connect in that app yourself. A link someone sent you can connect *their* account to your vault.
 
+At a glance:
+
+| App | How it connects | Easiest way to set it up | Limits | Tested live |
+|---|---|---|---|---|
+| Claude Code | Signs in by itself (client ID URL) | `claude mcp add --transport http vault <worker-url>/mcp`, then `/mcp` → authenticate | None known | Yes, read and write (2026-12-09) |
+| claude.ai, Claude Desktop, Claude mobile | Signs in by itself (client ID URL) | claude.ai → Settings → Connectors → Add custom connector → paste `<worker-url>/mcp` | Free plan: one custom connector. Add it on the web; it then shows in Desktop and mobile | Desktop, read and write (2026-12-11). Web and mobile not yet |
+| Gemini app | You add it by hand on `/admin` (client ID and secret) | gemini.google.com → add a custom app → copy its redirect URI → `/admin` → **Apps added by hand** → paste the ID and secret back into Gemini | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Gemini asks you to confirm each write | Not yet |
+| ChatGPT | Signs in by itself (client ID URL) | ChatGPT on the web → add a custom connector → paste `<worker-url>/mcp` | Depends on your plan: Free and Go can't; Pro read-only; Business, Enterprise, Edu full. Its token step (`private_key_jwt`) is untested | Not yet |
+| Cursor | Needs open registration | Only with `ENABLE_DCR=true` (lets anyone register an app; read the warning first) | Can't be added by hand: it calls back to `http://localhost` | Not yet (local simulation only) |
+
 Support for custom MCP servers changes often and depends on your plan with each app. Each section shows when it was last checked. **"Not yet verified"** means we haven't tested it; follow the app's own documentation.
 
 ### Claude Code
@@ -302,12 +313,29 @@ The Gemini app does not use Client ID Metadata Documents. It either registers it
 
 As of 2026-12-11 Google offers custom apps only to people aged 18 or over in the US, with a personal Google account, Gemini set to English, and Gemini History turned on. No paid plan is needed. You add the app on the web; it then also works in the Gemini mobile app.
 
+**Before you start, check you qualify.** If Gemini has no option to add a custom app, your account doesn't meet Google's rules above, and nothing on this server can change that.
+
+You need two browser tabs: Gemini, and your `/admin` page. It takes about five minutes.
+
 1. On a computer, open gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste your `/mcp` URL.
 2. Next to **Advanced features**, click **Show more**, then copy the **redirect URI**. It is unique to your Google account and starts with `https://oauth-redirect.googleusercontent.com/r/`. Keep this dialog open.
 3. In another tab, open `/admin` → **Apps added by hand**. Enter the name `Gemini` and paste the redirect URI. Click **Add app and show its secret**.
 4. Copy the **Client ID** and **Client secret** from the page that opens into Gemini's advanced fields. The secret is shown only once; never paste it into a chat with an AI.
 5. Wait a minute (new settings take up to a minute to reach every Cloudflare location), click **Next** in Gemini, approve the consent page and sign in with GitHub.
 6. In a chat, type `@` and choose the app so Gemini uses it.
+7. Test it: ask Gemini to list the vault's skills, read `notes/example-note.md`, and search for `fake`. The same answers as [step 7.2](#72-read-only-test-checklist) mean it works. `/admin` now shows a connection from the app you named.
+
+If it fails:
+
+| What you see | Fix |
+|---|---|
+| `/admin`: `The redirect URI must start with https://.` (or `That is not a valid URL.`) | Copy the full address Gemini showed again. |
+| Gemini says the client ID or secret is wrong | You may have copied them before **Add** finished, or lost the secret. On `/admin`, **Remove** the app and add it again; paste the new pair. |
+| Gemini stops after GitHub sign-in | Wait a minute and connect again (new settings take up to a minute to reach every Cloudflare location). If it keeps stopping, check the Worker's logs (**Observability**) for the `/oauth/token` request. |
+| `App not allowed`: `This app did not identify itself with a Client ID Metadata Document ...` | The app was removed on `/admin`, or Gemini still has an old client ID. Add it again and paste the new pair. |
+| `Already added` | That redirect URI is on the list. To get a new secret, **Remove** it first, then add it again. |
+
+To disconnect: **Remove** the app on `/admin` (also remove it in Gemini's Connected Apps).
 
 What protects you:
 - Only you can create a client, from `/admin` (GitHub sign-in + your user ID). No one can register an app by themselves.
@@ -349,7 +377,7 @@ Tested another client? Please open a pull request adding it here.
 
 An AI only reads your vault when it decides to call a tool. Tell it to.
 
-**Claude Code** (`CLAUDE.md` in your home or project folder), **claude.ai** (Settings → Profile → personal preferences), **ChatGPT** (custom instructions), **Cursor** (rules):
+**Claude Code** (`CLAUDE.md` in your home or project folder), **claude.ai** (Settings → Profile → personal preferences), **ChatGPT** (custom instructions), **Cursor** (rules), **Gemini** (type `@` and the app name in the chat, then the text below):
 
 ```
 I keep my skills and notes in an MCP server called "vault".

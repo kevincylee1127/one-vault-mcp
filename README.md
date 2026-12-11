@@ -17,9 +17,21 @@ Cloudflare Worker           this project: sign-in, consent, folder rules, MCP to
 Claude Code, claude.ai, ChatGPT, Cursor, ...
 ```
 
+## Which apps work
+
+| App | How it connects | Easiest way to set it up | Limits | Tested live |
+|---|---|---|---|---|
+| Claude Code | Signs in by itself (client ID URL) | `claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp`, then `/mcp` → authenticate | None known | Yes, read and write (2026-12-09) |
+| claude.ai, Claude Desktop, Claude mobile | Signs in by itself (client ID URL) | claude.ai → Settings → Connectors → Add custom connector → paste `https://<worker>.<subdomain>.workers.dev/mcp` | Free plan: one custom connector. Add it on the web; it then shows in Desktop and mobile | Desktop, read and write (2026-12-11). Web and mobile not yet |
+| Gemini app | You add it by hand on `/admin` (client ID and secret) | gemini.google.com → add a custom app → copy its redirect URI → `/admin` → **Apps added by hand** → paste the ID and secret back into Gemini | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Gemini asks you to confirm each write | Not yet |
+| ChatGPT | Signs in by itself (client ID URL) | ChatGPT on the web → add a custom connector → paste `https://<worker>.<subdomain>.workers.dev/mcp` | Depends on your plan: Free and Go can't; Pro read-only; Business, Enterprise, Edu full. Its token step (`private_key_jwt`) is untested | Not yet |
+| Cursor | Needs open registration | Only with `ENABLE_DCR=true` (lets anyone register an app; read the warning first) | Can't be added by hand: it calls back to `http://localhost` | Not yet (local simulation only) |
+
+The simplest path for everyone: set up the server with Claude Code (it can run the commands for you), test it there, then add the other apps one by one. Details for each app: [setup step 8](docs/setup.md#8-connect-other-ai-apps). App rules change often; each section says when it was last checked.
+
 ## Set it up with an AI assistant
 
-New to this? You can set it up step by step with an AI assistant such as Claude Code or ChatGPT. Follow **[docs/ai-assisted-setup.md](docs/ai-assisted-setup.md)**. It has:
+New to this? You can set it up step by step with an AI assistant. Best is a coding agent that can run commands on your computer (Claude Code, Codex, Cursor). A chat AI in a browser (ChatGPT, Gemini, claude.ai) can only explain and hand you one command at a time to run yourself. Follow **[docs/ai-assisted-setup.md](docs/ai-assisted-setup.md)**. It has:
 
 - what you need first (free GitHub and Cloudflare accounts, Node.js 22 or newer)
 - a starter prompt to copy into your AI
@@ -121,6 +133,7 @@ Prefer to let an AI assistant help? See [docs/ai-assisted-setup.md](docs/ai-assi
 - If you and an AI change the same note before you sync, you may get a merge conflict to resolve by hand.
 - "Who wrote it" identifies the app (for example Claude Code), not the model or the conversation.
 - Each AI's built-in memory stays separate; this adds a shared layer on top.
+- Not every app can connect. See [Which apps work](#which-apps-work): the Gemini app is limited by Google to some users, ChatGPT depends on your plan, and Cursor needs open registration.
 - An AI only reads your vault when it calls a tool, so the instruction in Quick start step 7 matters.
 - Search reads up to 300 notes itself (100 KB each, 1 MB in total). In a bigger vault the rest is searched with GitHub's code search, which may miss notes; the answer then says `partial: true`. See [Search](docs/configuration.md#search).
 
