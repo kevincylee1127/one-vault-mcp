@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { handleAdmin } from "./admin/admin";
 import { CALLBACK_PATH, clientRefusedPage, handleAuthorize, handleCallback } from "./auth/authorize";
 import { attachManualClients } from "./auth/manual-clients";
+import { checkGoogleRegistration } from "./auth/registration";
 import { checkClient, hasReadScope, isGrantProps } from "./auth/policy";
 import { loadConfig, missingSettings, SCOPE_READ, SCOPE_WRITE, type Env } from "./config";
 import { GitHubStorage } from "./github/storage";
@@ -116,7 +117,7 @@ export function buildProvider(request: Request, env: Env): OAuthProvider<Env> {
     defaultHandler: defaultHandler as never,
     authorizeEndpoint: AUTHORIZE_PATH,
     tokenEndpoint: TOKEN_PATH,
-    // DCR stays off unless ENABLE_DCR=true (design v17). Off = no /oauth/register route.
+    // DCR stays off unless ENABLE_DCR=true or google (design v17, v33). Off = no /oauth/register route.
     ...(cfg.enableDcr ? { clientRegistrationEndpoint: REGISTER_PATH } : {}),
     // vault:write stays advertised so clients that ask for it still connect, but it is never
     // granted since v0.2.0: write is a per-connection permission in KV (design 附錄 C.4).
@@ -161,6 +162,16 @@ export async function preflight(request: Request, env: Env): Promise<Response | 
     if (clientId !== null) {
       const cfg = await attachManualClients(loadConfig(env), env.OAUTH_KV, clientId);
       if (!checkClient(clientId, cfg).allowed) return jsonError(401, "invalid_client", "Client not allowed.");
+    }
+  }
+  if (url.pathname === REGISTER_PATH && request.method === "POST") {
+    const cfg = loadConfig(env);
+    if (cfg.dcrMode === "google") {
+      const check = checkGoogleRegistration(await request.clone().text());
+      if (!check.ok) {
+        consoleLogger({ event: "registration_refused", result: check.error });
+        return jsonError(400, check.error, check.description);
+      }
     }
   }
   if (url.pathname === AUTHORIZE_PATH && request.method === "GET") {

@@ -49,6 +49,12 @@ export interface Config {
    */
   writeClients: Set<string>;
   enableDcr: boolean;
+  /**
+   * ENABLE_DCR=true: open dynamic registration (any redirect URI).
+   * ENABLE_DCR=google: registration only for Google's account-linking redirect
+   * URIs (Gemini app), see src/auth/registration.ts. Anything else: off.
+   */
+  dcrMode: "off" | "open" | "google";
   enableMcpAdmin: boolean;
   bootstrapAdminClients: Set<string>;
   /**
@@ -69,6 +75,13 @@ function bool(value: string | undefined): boolean {
   return (value ?? "").trim().toLowerCase() === "true";
 }
 
+function dcrMode(value: string | undefined): "off" | "open" | "google" {
+  const v = (value ?? "").trim().toLowerCase();
+  if (v === "true") return "open";
+  if (v === "google") return "google";
+  return "off";
+}
+
 const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
 export function loadConfig(env: Env): Config {
@@ -87,7 +100,8 @@ export function loadConfig(env: Env): Config {
     readPrefixes,
     enableWrites: bool(env.ENABLE_WRITES),
     writeClients: new Set(list(env.WRITE_CLIENTS)),
-    enableDcr: bool(env.ENABLE_DCR),
+    enableDcr: dcrMode(env.ENABLE_DCR) !== "off",
+    dcrMode: dcrMode(env.ENABLE_DCR),
     enableMcpAdmin: bool(env.ENABLE_MCP_ADMIN),
     bootstrapAdminClients: new Set(list(env.BOOTSTRAP_ADMIN_CLIENTS)),
     manualClients: new Map(),
