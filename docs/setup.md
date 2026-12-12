@@ -242,7 +242,7 @@ With `read_note`, each of these **must fail**: `../README.md`, `/etc/passwd`, `.
 - [ ] Token: one repo, has an expiry date, *Workflows* and *Administration* at *No access*; *Contents: Read-only* unless writes are on
 - [ ] OAuth App: exactly two callback URLs (`/callback`, `/admin/callback`), wildcard matching off on both
 - [ ] `ALLOWED_GITHUB_USER_IDS` contains only your own ID
-- [ ] `ALLOWED_CLIENT_DOMAINS` lists only apps you use; `ENABLE_DCR` is off
+- [ ] `ALLOWED_CLIENT_DOMAINS` lists only apps you use; `ENABLE_DCR` is off (or `google` if you use the Gemini app; never `true` unless you read the warning)
 - [ ] Nothing sensitive under the allowed folders
 - [ ] Unsigned requests get `401` (7.3)
 - [ ] Folder-rule tests all fail (7.4)
@@ -269,7 +269,7 @@ At a glance:
 |---|---|---|---|---|
 | Claude Code | Signs in by itself (client ID URL) | `claude mcp add --transport http vault <worker-url>/mcp`, then `/mcp` → authenticate | None known | Yes, read and write (2026-12-09) |
 | claude.ai, Claude Desktop, Claude mobile | Signs in by itself (client ID URL) | claude.ai → Settings → Connectors → Add custom connector → paste `<worker-url>/mcp` | Free plan: one custom connector. Add it on the web; it then shows in Desktop and mobile | Desktop, read and write (2026-12-11). Web and mobile not yet |
-| Gemini app | You add it by hand on `/admin` (client ID and secret) | gemini.google.com → add a custom app → copy its redirect URI → `/admin` → **Apps added by hand** → paste the ID and secret back into Gemini | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Gemini asks you to confirm each write | Not yet |
+| Gemini app | Registers itself, Google only (`ENABLE_DCR=google`) | Set `ENABLE_DCR=google`, then gemini.google.com → add a custom app → paste `<worker-url>/mcp` → Allow → sign in with GitHub | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Each sign-in stores one small record (uses the daily KV write limit). Gemini asks you to confirm each write | Yes, read-only (2026-12-12). Writes not yet |
 | ChatGPT | Signs in by itself (client ID URL) | ChatGPT on the web → add a custom connector → paste `<worker-url>/mcp` | Depends on your plan: Free and Go can't; Pro read-only; Business, Enterprise, Edu full. Its token step (`private_key_jwt`) is untested | Not yet |
 | Cursor | Needs open registration | Only with `ENABLE_DCR=true` (lets anyone register an app; read the warning first) | Can't be added by hand: it calls back to `http://localhost` | Not yet (local simulation only) |
 
@@ -309,43 +309,42 @@ Custom MCP connectors depend on your ChatGPT plan, and are only available on the
 
 ### Gemini app (gemini.google.com)
 
-The Gemini app does not use Client ID Metadata Documents. It either registers itself (needs `ENABLE_DCR=true`, which lets anyone register) or takes a client ID and secret you paste in. Use the second way: add Gemini by hand on `/admin`, and leave `ENABLE_DCR` off.
+The Gemini app only connects to a server that offers **registration**: it registers itself first, then signs in. Google's guide says this endpoint is required even for apps that could use a client ID URL. So this server has a Google-only mode: `ENABLE_DCR=google`. In this mode the server offers registration, but accepts it **only** when every redirect URI is one of Google's account-linking addresses (`https://oauth-redirect.googleusercontent.com/r/...` or `/a/...`, and Google's `-sandbox` and `-test` hosts). Any other app that tries to register is refused before anything is stored.
 
 As of 2026-12-11 Google offers custom apps only to people aged 18 or over in the US, with a personal Google account, Gemini set to English, and Gemini History turned on. No paid plan is needed. You add the app on the web; it then also works in the Gemini mobile app.
 
 **Before you start, check you qualify.** If Gemini has no option to add a custom app, your account doesn't meet Google's rules above, and nothing on this server can change that.
 
-You need two browser tabs: Gemini, and your `/admin` page. It takes about five minutes.
-
-1. On a computer, open gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste your `/mcp` URL.
-2. Next to **Advanced features**, click **Show more**, then copy the **redirect URI**. It is unique to your Google account and starts with `https://oauth-redirect.googleusercontent.com/r/`. Keep this dialog open.
-3. In another tab, open `/admin` → **Apps added by hand**. Enter the name `Gemini` and paste the redirect URI. Click **Add app and show its secret**.
-4. Copy the **Client ID** and **Client secret** from the page that opens into Gemini's advanced fields. The secret is shown only once; never paste it into a chat with an AI.
-5. Wait a minute (new settings take up to a minute to reach every Cloudflare location), click **Next** in Gemini, approve the consent page and sign in with GitHub.
+1. Set the setting (Cloudflare dashboard → your Worker → **Settings → Variables and Secrets**, or `npx wrangler secret put ENABLE_DCR` and type `google`). Wait a minute for it to reach every Cloudflare location.
+2. Check it: open `<worker-url>/.well-known/oauth-authorization-server`. It must list `registration_endpoint`.
+3. On a computer, open gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste your `/mcp` URL. Leave the advanced fields empty.
+4. A sign-in window opens. The consent page says *This app registered itself. Its name is not verified* and *Access will be sent to oauth-redirect.googleusercontent.com*. That is expected. Click **Approve** once, then sign in with GitHub.
+5. The window closes and Gemini shows the app as connected.
 6. In a chat, type `@` and choose the app so Gemini uses it.
-7. Test it: ask Gemini to list the vault's skills, read `notes/example-note.md`, and search for `fake`. The same answers as [step 7.2](#72-read-only-test-checklist) mean it works. `/admin` now shows a connection from the app you named.
+7. Test it: ask Gemini to list the vault's files, read `notes/example-note.md`, search for `fake`, and read a file in `private/`. The same answers as [step 7.2](#72-read-only-test-checklist) mean it works (the last one is refused with `forbidden_path`). `/admin` now shows a connection named `Google`.
 
 If it fails:
 
 | What you see | Fix |
 |---|---|
-| `/admin`: `The redirect URI must start with https://.` (or `That is not a valid URL.`) | Copy the full address Gemini showed again. |
-| Gemini says the client ID or secret is wrong | You may have copied them before **Add** finished, or lost the secret. On `/admin`, **Remove** the app and add it again; paste the new pair. |
-| Gemini stops after GitHub sign-in | Wait a minute and connect again (new settings take up to a minute to reach every Cloudflare location). If it keeps stopping, check the Worker's logs (**Observability**) for the `/oauth/token` request. |
-| `App not allowed`: `This app did not identify itself with a Client ID Metadata Document ...` | The app was removed on `/admin`, or Gemini still has an old client ID. Add it again and paste the new pair. |
-| `Already added` | That redirect URI is on the list. To get a new secret, **Remove** it first, then add it again. |
+| Gemini can't add the app, or says the server is not supported | Check step 2: `registration_endpoint` must be listed. If not, `ENABLE_DCR` is not `google` yet; set it and wait a minute. |
+| `Authorization failed`: `This authorization was not started in this browser; start again` | You clicked Allow a second time on the same page. Each consent page works once. Remove the app in Gemini and add it again. |
+| After Allow, the window never goes back to Gemini | Your server is older than this fix: the consent page must not send a `form-action` rule (Chrome applies it to every redirect after Allow). Update and deploy again. |
+| `invalid_redirect_uri` from `/oauth/register` | The app that tried to register is not Google's. This is the Google-only mode working. |
 
-To disconnect: **Remove** the app on `/admin` (also remove it in Gemini's Connected Apps).
+To disconnect: remove the app in Gemini's Connected Apps, and **Revoke** its connection on `/admin`.
 
-What protects you:
-- Only you can create a client, from `/admin` (GitHub sign-in + your user ID). No one can register an app by themselves.
-- The client can only send access to the one redirect URI you pasted, which Google ties to your Google account.
-- Each connection still needs the consent page and your GitHub sign-in, and starts read-only. Allow writes on `/admin` if you want them (and add its client ID to `WRITE_CLIENTS` if you set that ceiling). Google says Gemini also asks you to confirm every write.
-- **Remove** on `/admin` deletes the client: its secret stops working and every connection it made is revoked.
+Limits and what protects you:
+- Only Google's redirect addresses can be registered, so a code can only be sent back to Google, never to someone else's site.
+- Each connection still needs the consent page and your GitHub sign-in (only the GitHub accounts in `ALLOWED_GITHUB_USER_IDS` can finish), and starts read-only.
+- The app name `Google` is chosen by the app itself, so it is shown as unverified.
+- Anyone who can reach your server can still register a Google client. Each accepted registration stores one small record in KV, which counts toward the Free plan's daily KV write limit (1,000 a day). It gives them no access: they still can't pass your GitHub sign-in.
+- Writes from Gemini are not tested yet. Gemini registers a new client ID each time you add the app, so `WRITE_CLIENTS` (exact client IDs) can't name it in advance. Leave `WRITE_CLIENTS` empty and allow writes per connection on `/admin` if you want them.
+- Never set `ENABLE_DCR=true` just for Gemini: that lets any app register any address.
 
-The same works for any web app that offers "client ID and secret" fields and shows you its redirect URI. The redirect URI must be `https://`, so apps that call back to `http://localhost` (such as Cursor) can't be added this way.
+**Fallback (not tested with Gemini):** if you can't use `ENABLE_DCR=google`, add the app by hand on `/admin` → **Apps added by hand** with the redirect URI Gemini shows under **Advanced features → Show more**, and paste the client ID and secret into Gemini's advanced fields. Google's guide suggests Gemini may still want `registration_endpoint`, so this may not work.
 
-*Last verified: requirements and menu path per Google's Gemini Apps Help ("Connect & manage custom apps"), 2026-12-11; redirect URI format per public reports. A real Gemini connection is not yet verified.*
+*Last verified: 2026-12-12 against a deployed Worker on the Free plan with `ENABLE_DCR=google`: registration, consent page, GitHub sign-in, token exchange, list, read, search, `private/` refused. Requirements and menu path per Google's Gemini Apps Help ("Connect & manage custom apps"), 2026-12-11; registration requirement per Google's "OAuth 2.1 implementation guide" (Connected Apps), updated 2026-09-14. Writes not yet verified.*
 
 ### Cursor
 
@@ -369,7 +368,7 @@ Cursor does **not** use Client ID Metadata Documents (as of 2026-12-07 its docs 
 
 Any client that supports **remote MCP over Streamable HTTP with OAuth and Client ID Metadata Documents** should work: give it your `/mcp` URL. Its client ID URL must answer `200` directly: the server does not follow redirects when it fetches the document, so an app whose client ID URL redirects is refused. Clients that run in their company's cloud need a public HTTPS URL, which `workers.dev` provides.
 
-An important app that only supports dynamic client registration? If it lets you paste a client ID and secret, add it by hand on `/admin` instead (see Gemini above). Otherwise you can set `ENABLE_DCR=true` for it. Read the warning in [configuration.md](configuration.md#optional) first.
+An important app that only supports dynamic client registration? If it lets you paste a client ID and secret, add it by hand on `/admin` instead (see **Apps added by hand** in the Gemini section). Otherwise you can set `ENABLE_DCR=true` for it. Read the warning in [configuration.md](configuration.md#optional) first.
 
 Tested another client? Please open a pull request adding it here.
 

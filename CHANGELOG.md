@@ -20,6 +20,15 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 - **Apps added by hand on `/admin`** (for apps without a Client ID Metadata Document, such as the Gemini app). The owner pastes the app's exact `https://` redirect URI; the server creates a confidential client with a random ID and secret (stored as a hash, shown once), allowed only for that redirect URI. Dynamic registration stays off. Each connection still goes through the consent page and GitHub sign-in and starts read-only. **Remove** deletes the client and revokes its connections. At most 10. Both changes are written to the audit log (`add_app`, `remove_app`). The token endpoint now also reads the client ID from an HTTP Basic header for the allowlist check. Tests added (`test/manual-clients.test.ts`).
 
+### Fixes found by the 2026-12-11/12 Gemini app test
+
+- **The Gemini app never got control back after Approve.** The consent page sent a Content-Security-Policy `form-action` list. Chrome checks `form-action` on every redirect after a form submit, so the hop from Google's redirect page to its next Google host was blocked and the sign-in silently stopped. The consent page no longer sends `form-action` (it still has `default-src 'none'`, no framing, `base-uri 'none'`); every other page keeps it. Tests added. (commit `a7276e2`)
+- **No `Cross-Origin-Opener-Policy: same-origin` on the consent and Connected pages**, so apps that sign in through a popup keep their link to it. Framing stays blocked. (commit `8ef4973`)
+
+### Added (Gemini)
+
+- **`ENABLE_DCR=google`**: offers `/oauth/register` (the Gemini app requires it) but accepts only clients whose redirect URIs are all Google account-linking addresses. Anything else gets `400 invalid_redirect_uri` before anything is stored. Each accepted registration is one KV write. Tested live with the Gemini app, read-only, 2026-12-12. Tests added (`test/registration.test.ts`). (commit `d83ca4e`)
+
 ### Fixed
 
 - `inbox_append` files now end with a newline (found in the 2026-12-11 Claude Desktop test).

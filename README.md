@@ -1,6 +1,6 @@
 # one-vault-mcp
 
-> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code (2026-12-09) and Claude Desktop (2026-12-11): read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`. Not yet tested live: ChatGPT, the Gemini app, Cursor, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0.
+> **Status: pre-1.0 (v0.2.x, unreleased).** Read-only by default: no AI can change your vault until you turn writes on yourself. Tested live on Cloudflare Workers Free with Claude Code (2026-12-09) and Claude Desktop (2026-12-11): read-only tools, writes (`inbox_append`, `commit_edit`) and `/admin`; and with the Gemini app (2026-12-12): read-only tools. Not yet tested live: ChatGPT, Cursor, writes from Gemini, the MCP admin role and how fast a revoke takes effect. Expect changes before 1.0.
 
 One memory for every AI. A self-hosted remote MCP server that lets Claude Code, claude.ai, ChatGPT, the Gemini app, Cursor and other MCP clients use the same notes and skills from **your own private Obsidian vault**, and lets the apps you choose add and edit notes safely.
 
@@ -23,7 +23,7 @@ Claude Code, claude.ai, ChatGPT, Cursor, ...
 |---|---|---|---|---|
 | Claude Code | Signs in by itself (client ID URL) | `claude mcp add --transport http vault https://<worker>.<subdomain>.workers.dev/mcp`, then `/mcp` → authenticate | None known | Yes, read and write (2026-12-09) |
 | claude.ai, Claude Desktop, Claude mobile | Signs in by itself (client ID URL) | claude.ai → Settings → Connectors → Add custom connector → paste `https://<worker>.<subdomain>.workers.dev/mcp` | Free plan: one custom connector. Add it on the web; it then shows in Desktop and mobile | Desktop, read and write (2026-12-11). Web and mobile not yet |
-| Gemini app | You add it by hand on `/admin` (client ID and secret) | gemini.google.com → add a custom app → copy its redirect URI → `/admin` → **Apps added by hand** → paste the ID and secret back into Gemini | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Gemini asks you to confirm each write | Not yet |
+| Gemini app | Registers itself, Google only (`ENABLE_DCR=google`) | Set `ENABLE_DCR=google`, then gemini.google.com → add a custom app → paste `https://<worker>.<subdomain>.workers.dev/mcp` → Allow → sign in with GitHub | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Each sign-in stores one small record (uses the daily KV write limit). Gemini asks you to confirm each write | Yes, read-only (2026-12-12). Writes not yet |
 | ChatGPT | Signs in by itself (client ID URL) | ChatGPT on the web → add a custom connector → paste `https://<worker>.<subdomain>.workers.dev/mcp` | Depends on your plan: Free and Go can't; Pro read-only; Business, Enterprise, Edu full. Its token step (`private_key_jwt`) is untested | Not yet |
 | Cursor | Needs open registration | Only with `ENABLE_DCR=true` (lets anyone register an app; read the warning first) | Can't be added by hand: it calls back to `http://localhost` | Not yet (local simulation only) |
 
@@ -133,7 +133,7 @@ Prefer to let an AI assistant help? See [docs/ai-assisted-setup.md](docs/ai-assi
 - If you and an AI change the same note before you sync, you may get a merge conflict to resolve by hand.
 - "Who wrote it" identifies the app (for example Claude Code), not the model or the conversation.
 - Each AI's built-in memory stays separate; this adds a shared layer on top.
-- Not every app can connect. See [Which apps work](#which-apps-work): the Gemini app is limited by Google to some users, ChatGPT depends on your plan, and Cursor needs open registration.
+- Not every app can connect. See [Which apps work](#which-apps-work): the Gemini app is limited by Google to some users and needs `ENABLE_DCR=google`, ChatGPT depends on your plan, and Cursor needs open registration.
 - An AI only reads your vault when it calls a tool, so the instruction in Quick start step 7 matters.
 - Search reads up to 300 notes itself (100 KB each, 1 MB in total). In a bigger vault the rest is searched with GitHub's code search, which may miss notes; the answer then says `partial: true`. See [Search](docs/configuration.md#search).
 

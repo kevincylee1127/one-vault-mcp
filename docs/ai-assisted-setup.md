@@ -2,7 +2,7 @@
 
 > **Pre-1.0 (v0.2.x).** Read-only by default: no AI can change the vault until the human turns writes on in [checkpoint 14](#checkpoint-14-optional-turn-on-writes).
 >
-> Checked against a real deployment on 2026-12-09 (Cloudflare Workers Free, Claude Code): read-only tools, writes and `/admin`. The checkpoints follow the order that worked in that test. Claude Desktop was also tested on 2026-12-11. claude.ai web and mobile, ChatGPT, the Gemini app and Cursor are not yet tested live; connect them only after checkpoint 12 passes ([setup step 8](setup.md#8-connect-other-ai-apps)).
+> Checked against a real deployment on 2026-12-09 (Cloudflare Workers Free, Claude Code): read-only tools, writes and `/admin`. The checkpoints follow the order that worked in that test. Claude Desktop was also tested on 2026-12-11, and the Gemini app (read-only) on 2026-12-12. claude.ai web and mobile, ChatGPT, the Gemini app and Cursor are not yet tested live; connect them only after checkpoint 12 passes ([setup step 8](setup.md#8-connect-other-ai-apps)).
 
 **Who this is for.** A human hands this repo (or this file) to an AI assistant: a coding agent that runs commands (Claude Code, Cursor, Codex, ...) or a chat AI that can only talk (ChatGPT, Gemini or claude.ai in a browser). A coding agent is easier: it runs the commands itself. A chat AI hands the human one command at a time. The AI reads this file and guides the human through it, one checkpoint at a time. The human makes every choice, clicks every approve button, and types every secret.
 
@@ -637,36 +637,36 @@ When the tests are done and the human doesn't need writes yet: they set `ENABLE_
 
 ## Checkpoint 15 (optional): Connect the Gemini app
 
-**Goal:** let the Gemini app (gemini.google.com) read the vault. Gemini can't sign in by itself, so the human creates a client ID and secret for it on `/admin` and pastes them into Gemini. It stays read-only. `ENABLE_DCR` stays `false`.
+**Goal:** let the Gemini app (gemini.google.com) read the vault. Gemini registers itself before it signs in, so the server needs `ENABLE_DCR=google`: registration is offered, but only Google's account-linking redirect addresses are accepted. It stays read-only.
 
-**Who does it:** Human, browser (both Gemini and `/admin`); Human, secret (the client secret goes straight from `/admin` into Gemini). You only explain. You never see the client secret (hard rule 1).
+**Who does it:** Human, terminal or dashboard (one setting); Human, browser (Gemini, consent page, GitHub). You explain and check. No secret is involved.
 
-**Before you start:** checkpoint 12 passed. Tell the human Google's rules as of 2026-12-11: 18 or older, in the US, a personal Google account (not work or school), Gemini set to English, Gemini History on. If their Gemini has no option to add a custom app, stop: this server can't change that.
+**Before you start:** checkpoint 12 passed, and the human said in their own words that they want Gemini (hard rule 5: that is the go-ahead for `ENABLE_DCR=google` only, never `ENABLE_DCR=true`). Tell the human Google's rules as of 2026-12-11: 18 or older, in the US, a personal Google account (not work or school), Gemini set to English, Gemini History on. If their Gemini has no option to add a custom app, stop: this server can't change that.
+
+Tell the human the limits before they decide: anyone who finds the server can register a Google client, and each registration is one KV write (Free plan: 1,000 a day). It gives no access: every connection still needs the consent page and their GitHub sign-in.
 
 **Steps:**
 
-1. Human, browser, tab 1: gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste `<worker-url>/mcp`.
-2. Human, browser, tab 1: next to **Advanced features**, click **Show more** and copy the **redirect URI** (starts with `https://oauth-redirect.googleusercontent.com/r/`). It isn't a secret; the human may paste it to you to check it starts that way. Keep this dialog open.
-3. Human, browser, tab 2: `<worker-url>/admin` → sign in → **Apps added by hand** → name `Gemini`, paste the redirect URI → **Add app and show its secret**.
-4. Human, secret: copy the **Client ID** and **Client secret** shown into Gemini's advanced fields (tab 1). The secret is shown once. It must not be pasted into this chat.
-5. Human: wait one minute, click **Next** in Gemini. On the server's consent page (it says the app was added by hand), click **Approve** only because they started this. Approve GitHub.
-6. Human: in a Gemini chat, type `@`, pick the app, and send the text from checkpoint 13.
+1. Human, terminal: `npx wrangler secret put ENABLE_DCR` and type `google` (or set it in the dashboard: Worker → **Settings → Variables and Secrets**). Wait one minute.
+2. You or the human: open `<worker-url>/.well-known/oauth-authorization-server` and check it lists `registration_endpoint`.
+3. Human, browser: gemini.google.com → **Settings** → **Connected Apps** (or **Personal Intelligence** → **Connected Apps**) → **Add a custom app**. Paste `<worker-url>/mcp`. Leave the advanced fields empty.
+4. Human: on the consent page (it says *This app registered itself* and *Access will be sent to oauth-redirect.googleusercontent.com*), click **Approve** once, only because they started this. Sign in with GitHub.
+5. Human: the window closes and Gemini shows the app connected. In a Gemini chat, type `@`, pick the app, and send the text from checkpoint 13.
 
-**Verify:** the human asks Gemini, one at a time: list the vault's skills; read `notes/example-note.md`; search for `fake`; read `private/README.md`. Expected: the same results as in checkpoint 12 (the last one is `forbidden_path`). `/admin` shows a new connection for Gemini, and **Can write** isn't **Yes**.
+**Verify:** the human asks Gemini, one at a time: list the vault's files; read `notes/example-note.md`; search for `fake`; read a file in `private/`. Expected: the same results as in checkpoint 12 (the last one is `forbidden_path`). `/admin` shows a new connection named `Google`, and **Can write** isn't **Yes**.
 
-**Stop and ask the human if:** they pasted the client secret into this chat (tell them to **Remove** the app on `/admin` and add it again), the consent page doesn't say the app was added by hand, or they didn't start the sign-in themselves.
+**Stop and ask the human if:** the consent page names a redirect address that isn't `oauth-redirect.googleusercontent.com` (or its `-sandbox`/`-test` hosts), they didn't start the sign-in themselves, or anyone suggests `ENABLE_DCR=true`.
 
 **Common errors:**
 
 | Error | Fix |
 |---|---|
-| `/admin`: `The redirect URI must start with https://.` (or `That is not a valid URL.`) | Copy the full address Gemini showed again. |
-| Gemini: wrong client ID or secret | **Remove** the app on `/admin`, add it again, paste the new pair. |
-| Gemini stops after GitHub sign-in | Wait a minute and try again. Then check the Worker's logs (**Observability**) for `/oauth/token`. |
-| `App not allowed`: `This app did not identify itself with a Client ID Metadata Document ...` | The app was removed on `/admin`, or Gemini still has an old client ID. Add it again and paste the new pair. |
-| `Already added` | That redirect URI is on the list. To get a new secret, **Remove** it first, then add it again. |
+| Gemini can't add the app | Step 2 failed: `ENABLE_DCR` isn't `google` yet. Set it, wait a minute. |
+| `Authorization failed`: `This authorization was not started in this browser; start again` | Approve was clicked twice on one page. Remove the app in Gemini and add it again. |
+| After Approve, the window never returns to Gemini | The server is older than the consent-page `form-action` fix. Update and deploy. |
+| `invalid_redirect_uri` from `/oauth/register` | Something other than Google tried to register. Expected. |
 
-Other apps that offer "client ID and secret" fields and show an `https://` redirect URI can be added the same way. Apps that call back to `http://localhost` (such as Cursor) can't.
+Fallback if `ENABLE_DCR=google` isn't wanted (not tested with Gemini): **Apps added by hand** on `/admin`, as described in setup.md (Gemini section).
 
 ## Problems not tied to one checkpoint
 
