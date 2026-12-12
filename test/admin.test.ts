@@ -33,6 +33,8 @@ describe("/admin sign-in", () => {
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
     expect(res.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    // Pages outside an app's sign-in keep form-action.
+    expect(res.headers.get("Content-Security-Policy")).toContain("form-action");
   });
 
   it("GitHub login with state check and user allowlist; no KV writes", async () => {

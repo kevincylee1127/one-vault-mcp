@@ -81,6 +81,13 @@ describe("consent page", () => {
     expect(r.consentHeaders.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     // Popup sign-ins (Gemini app) wait on window.opener; COOP same-origin would cut it.
     expect(r.consentHeaders.get("Cross-Origin-Opener-Policy")).toBeNull();
+    // Chrome applies form-action to every redirect after Allow (GitHub, the app's
+    // redirect_uri, and any hop the app adds, e.g. Google account linking): none here.
+    const csp = r.consentHeaders.get("Content-Security-Policy") ?? "";
+    expect(csp).not.toContain("form-action");
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).not.toContain("script-src");
     expect(r.consentHeaders.get("Cache-Control")).toContain("no-store");
     // Second authorization: the page appears again (no remembered consent).
     const r2 = await runFlow({ allowWrite: false });

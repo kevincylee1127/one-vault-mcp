@@ -94,15 +94,6 @@ ${writeBox}
 <p class="muted">Client ID: <code>${escapeHtml(details.clientId)}</code></p>`;
 }
 
-function redirectOrigin(uri: string): string | null {
-  try {
-    const u = new URL(uri);
-    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
-  } catch {
-    return null;
-  }
-}
-
 function libraryError(error: unknown): Response {
   if (error instanceof AuthorizationError) {
     if (error.redirectTo) return Response.redirect(error.redirectTo, 302);
@@ -136,10 +127,9 @@ async function showConsent(request: Request, base: Config, oauth: OAuthHelpers, 
   const authRequest = await oauth.parseAuthRequest(request);
   const details = await oauth.describeConsent(authRequest); // a failed lookup leaves nothing in KV
   const consent = await oauth.beginConsent(authRequest); // consent is never remembered (v18)
-  const formTargets = ["'self'", "https://github.com"];
-  const ro = redirectOrigin(details.redirectUri);
-  if (ro) formTargets.push(ro); // the Deny redirect goes back to the app
-  const headers = mergeHeaders(consent.headers, securityHeaders(formTargets, { isolateOpener: false }));
+  // No form-action here: Chrome applies it to the whole redirect chain after Allow
+  // (GitHub, then the app's redirect_uri and any hop the app adds), see html.ts.
+  const headers = mergeHeaders(consent.headers, securityHeaders(null, { isolateOpener: false }));
   return htmlResponse(`Authorize ${details.clientName}`, consentPage(details, consent.handle, cfg, decision), 200, headers);
 }
 
