@@ -2,7 +2,7 @@
 
 > **Pre-1.0 (v0.2.x).** Read-only by default: no AI can change the vault until the human turns writes on in [checkpoint 14](#checkpoint-14-optional-turn-on-writes).
 >
-> Checked against a real deployment on 2026-12-09 (Cloudflare Workers Free, Claude Code): read-only tools, writes and `/admin`. The checkpoints follow the order that worked in that test. Claude Desktop was also tested on 2026-12-11, and the Gemini app (read-only) on 2026-12-12. claude.ai web and mobile, ChatGPT, the Gemini app and Cursor are not yet tested live; connect them only after checkpoint 12 passes ([setup step 8](setup.md#8-connect-other-ai-apps)).
+> Checked against a real deployment on 2026-12-09 (Cloudflare Workers Free, Claude Code): read-only tools, writes and `/admin`. The checkpoints follow the order that worked in that test. Claude Desktop was also tested on 2026-12-11, and the Gemini app (read and write) on 2026-12-12. claude.ai web and mobile, ChatGPT, the Gemini app and Cursor are not yet tested live; connect them only after checkpoint 12 passes ([setup step 8](setup.md#8-connect-other-ai-apps)).
 
 **Who this is for.** A human hands this repo (or this file) to an AI assistant: a coding agent that runs commands (Claude Code, Cursor, Codex, ...) or a chat AI that can only talk (ChatGPT, Gemini or claude.ai in a browser). A coding agent is easier: it runs the commands itself. A chat AI hands the human one command at a time. The AI reads this file and guides the human through it, one checkpoint at a time. The human makes every choice, clicks every approve button, and types every secret.
 

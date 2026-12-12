@@ -27,7 +27,7 @@ All notable changes are listed here. This project uses [Semantic Versioning](htt
 
 ### Added (Gemini)
 
-- **`ENABLE_DCR=google`**: offers `/oauth/register` (the Gemini app requires it) but accepts only clients whose redirect URIs are all Google account-linking addresses. Anything else gets `400 invalid_redirect_uri` before anything is stored. Each accepted registration is one KV write. Tested live with the Gemini app, read-only, 2026-12-12. Tests added (`test/registration.test.ts`). (commit `d83ca4e`)
+- **`ENABLE_DCR=google`**: offers `/oauth/register` (the Gemini app requires it) but accepts only clients whose redirect URIs are all Google account-linking addresses. Anything else gets `400 invalid_redirect_uri` before anything is stored. Each accepted registration is one KV write. Tested live with the Gemini app, read and write, 2026-12-12. Tests added (`test/registration.test.ts`). (commit `d83ca4e`)
 
 ### Fixed
 

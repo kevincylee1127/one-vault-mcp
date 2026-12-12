@@ -269,7 +269,7 @@ At a glance:
 |---|---|---|---|---|
 | Claude Code | Signs in by itself (client ID URL) | `claude mcp add --transport http vault <worker-url>/mcp`, then `/mcp` → authenticate | None known | Yes, read and write (2026-12-09) |
 | claude.ai, Claude Desktop, Claude mobile | Signs in by itself (client ID URL) | claude.ai → Settings → Connectors → Add custom connector → paste `<worker-url>/mcp` | Free plan: one custom connector. Add it on the web; it then shows in Desktop and mobile | Desktop, read and write (2026-12-11). Web and mobile not yet |
-| Gemini app | Registers itself, Google only (`ENABLE_DCR=google`) | Set `ENABLE_DCR=google`, then gemini.google.com → add a custom app → paste `<worker-url>/mcp` → Allow → sign in with GitHub | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Each sign-in stores one small record (uses the daily KV write limit). Gemini asks you to confirm each write | Yes, read-only (2026-12-12). Writes not yet |
+| Gemini app | Registers itself, Google only (`ENABLE_DCR=google`) | Set `ENABLE_DCR=google`, then gemini.google.com → add a custom app → paste `<worker-url>/mcp` → Allow → sign in with GitHub | Google allows it only for people 18+ in the US, personal Google account, Gemini in English, Gemini History on. Add on the web only (then works on mobile). Each sign-in stores one small record (uses the daily KV write limit). Gemini asks you to confirm each write | Yes, read and write (2026-12-12) |
 | ChatGPT | Signs in by itself (client ID URL) | ChatGPT on the web → add a custom connector → paste `<worker-url>/mcp` | Depends on your plan: Free and Go can't; Pro read-only; Business, Enterprise, Edu full. Its token step (`private_key_jwt`) is untested | Not yet |
 | Cursor | Needs open registration | Only with `ENABLE_DCR=true` (lets anyone register an app; read the warning first) | Can't be added by hand: it calls back to `http://localhost` | Not yet (local simulation only) |
 
@@ -339,12 +339,12 @@ Limits and what protects you:
 - Each connection still needs the consent page and your GitHub sign-in (only the GitHub accounts in `ALLOWED_GITHUB_USER_IDS` can finish), and starts read-only.
 - The app name `Google` is chosen by the app itself, so it is shown as unverified.
 - Anyone who can reach your server can still register a Google client. Each accepted registration stores one small record in KV, which counts toward the Free plan's daily KV write limit (1,000 a day). It gives them no access: they still can't pass your GitHub sign-in.
-- Writes from Gemini are not tested yet. Gemini registers a new client ID each time you add the app, so `WRITE_CLIENTS` (exact client IDs) can't name it in advance. Leave `WRITE_CLIENTS` empty and allow writes per connection on `/admin` if you want them.
+- Writes: click **Allow writes** on the `Google` row on `/admin`, then disconnect and reconnect the app in Gemini so it sees the write tools. If you set `WRITE_CLIENTS`, add Gemini's client ID too (the short random ID shown on that row). Gemini registers a **new** client ID each time you add the app again, so you must update `WRITE_CLIENTS` after each re-add. Commits are signed `Google (unverified name) <dcr-client@one-vault-mcp.invalid>`.
 - Never set `ENABLE_DCR=true` just for Gemini: that lets any app register any address.
 
 **Fallback (not tested with Gemini):** if you can't use `ENABLE_DCR=google`, add the app by hand on `/admin` → **Apps added by hand** with the redirect URI Gemini shows under **Advanced features → Show more**, and paste the client ID and secret into Gemini's advanced fields. Google's guide suggests Gemini may still want `registration_endpoint`, so this may not work.
 
-*Last verified: 2026-12-12 against a deployed Worker on the Free plan with `ENABLE_DCR=google`: registration, consent page, GitHub sign-in, token exchange, list, read, search, `private/` refused. Requirements and menu path per Google's Gemini Apps Help ("Connect & manage custom apps"), 2026-12-11; registration requirement per Google's "OAuth 2.1 implementation guide" (Connected Apps), updated 2026-09-14. Writes not yet verified.*
+*Last verified: 2026-12-12 against a deployed Worker on the Free plan with `ENABLE_DCR=google`: registration, consent page, GitHub sign-in, token exchange, list, read, search, `private/` refused; after **Allow writes** and a reconnect, `inbox_append`, `begin_edit`/`commit_edit` and `private/` refused. Requirements and menu path per Google's Gemini Apps Help ("Connect & manage custom apps"), 2026-12-11; registration requirement per Google's "OAuth 2.1 implementation guide" (Connected Apps), updated 2026-09-14.*
 
 ### Cursor
 
