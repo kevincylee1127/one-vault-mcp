@@ -21,7 +21,7 @@
     "@cloudflare/workers-types": "^5.20261203.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12",
-    "wrangler": "^4.171.0"
+    "wrangler": "^4.173.1"
   },
   "description": "Self-hosted remote MCP server: one private Obsidian vault on GitHub as shared memory and skills for every AI app. Cloudflare Workers Free plan.",
   "engines": {
